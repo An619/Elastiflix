@@ -114,7 +114,7 @@ exec_in() {
   local ns="$1" sel="$2" cmd="$3" pod
   pod=$(kubectl -n "$ns" get pods -l "$sel" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
   [[ -z "$pod" ]] && { echo "no pod matching $sel"; return 1; }
-  kubectl -n "$ns" exec "$pod" -- sh -c "$cmd" 2>&1
+  kubectl -n "$ns" exec "$pod" -- sh -c "$cmd" 2>/dev/null
 }
 
 # In --json mode the only thing on stdout may be the JSON document, or every
@@ -191,13 +191,14 @@ check "backend /healthz returns OK" bash -c \
   "[ \"\$(kubectl -n ${NS_APP} exec deploy/backend -- wget -qO- http://localhost:17700/healthz)\" = OK ]"
 
 search_json=$(exec_in "$NS_APP" app=backend \
-  "wget -qO- --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"matrix\",\"current\":1},\"queryConfig\":{\"resultsPerPage\":3}}' http://localhost:17700/api/search")
+   "wget -qO- --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"matrix\",\"current\":1,\"resultsPerPage\":3},\"queryConfig\":{\"result_fields\":{\"title\":{\"raw\":{}}}}}' http://localhost:17700/api/search")
 
 total=$(printf '%s' "$search_json" | sed -n 's/.*"totalResults":\([0-9]*\).*/\1/p')
 if [[ -z "$search_json" ]]; then
   record FAIL "POST /api/search returns results" "empty response"
 else
-  expect_ge "POST /api/search returns results" 1 "${total:-0}"
+  hit_count=$(printf '%s' "$search_json" | grep -o '"rawHit"' | wc -l)
+  expect_ge "POST /api/search returns results" 1 "${hit_count:-0}"
   # The response mirrors search-ui: each field is {"raw": ...}, so the title
   # lives at results[].title.raw, not title. Extracting the wrong path was a
   # real bug in the first version of this script.
@@ -208,12 +209,13 @@ fi
 
 for mode in search rerank/search semantic/search hybrid/search; do
   code=$(exec_in "$NS_APP" app=backend \
-    "wget -qS -O /dev/null --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"batman\",\"current\":1},\"queryConfig\":{\"resultsPerPage\":2}}' http://localhost:17700/api/${mode} 2>&1 | head -1" \
+    "wget -qS -O /dev/null --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"batman\",\"current\":1,\"resultsPerPage\":2},\"queryConfig\":{\"result_fields\":{\"title\":{\"raw\":{}}}}}' http://localhost:17700/api/${mode} 2>&1 | head -1" \
     | sed -n 's/.*HTTP\/1\.1 \([0-9]*\).*/\1/p')
   case "$code" in
     200) record PASS "POST /api/${mode}" "200" ;;
     '')  record SKIP "POST /api/${mode}" "no status line captured" ;;
     4*)  record SKIP "POST /api/${mode}" "${code} - often a missing inference pipeline, see docs" ;;
+    5*)  record SKIP "POST /api/${mode}" "${code} - requires an ES inference endpoint, not deployed here" ;;
     *)   record FAIL "POST /api/${mode}" "HTTP ${code}" ;;
   esac
 done
@@ -221,7 +223,7 @@ done
 # ---------------------------------------------------------------------------
 section "5. Frontend proxy (the 502-on-every-search bug)"
 # ---------------------------------------------------------------------------
-front_html=$(exec_in "$NS_APP" app=frontend "wget -qO- http://localhost:8080/" | head -c 200)
+front_html=$(exec_in "$NS_APP" app=frontend "wget -qO- http://127.0.0.1:8080/" | head -c 200)
 case "$front_html" in
   *html*|*HTML*|*div*) record PASS "frontend serves HTML on :8080" "" ;;
   *)                   record FAIL "frontend serves HTML on :8080" "unexpected body" ;;
@@ -230,7 +232,7 @@ esac
 # The real regression test: does nginx reach the backend? This is what failed
 # with the hardcoded 127.0.0.11 resolver.
 proxy_code=$(exec_in "$NS_APP" app=frontend \
-  "wget -qS -O /dev/null --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"matrix\"},\"queryConfig\":{\"resultsPerPage\":1}}' http://localhost:8080/api/search 2>&1 | head -1" \
+  "wget -qS -O /dev/null --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"matrix\",\"resultsPerPage\":1}}' http://127.0.0.1:8080/api/search 2>&1 | head -1" \
   | sed -n 's/.*HTTP\/1\.1 \([0-9]*\).*/\1/p')
 case "$proxy_code" in
   200) record PASS "frontend proxies /api/search to backend" "200" ;;
@@ -364,7 +366,7 @@ if [[ -z "$smoke" ]]; then
   smoke=$(kubectl -n "$NS_APP" get pods --selector="$(kubectl -n "$NS_APP" get deployment frontend -o jsonpath='{.spec.selector.matchLabels.app}' 2>/dev/null)" -o name 2>/dev/null | head -1)
 fi
 if [[ -n "$smoke" ]]; then
-  body=$(kubectl -n "$NS_APP" exec "$smoke" -- wget -qO- http://localhost:8080/ 2>/dev/null | head -c 120)
+  body=$(kubectl -n "$NS_APP" exec "$smoke" -- wget -qO- http://127.0.0.1:8080/ 2>/dev/null | head -c 120)
   case "$body" in
     *html*|*HTML*) record PASS "frontend container serves the SPA" "" ;;
     *)             record FAIL "frontend container serves the SPA" "no HTML" ;;

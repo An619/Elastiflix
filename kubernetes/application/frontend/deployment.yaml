@@ -21,8 +21,10 @@ spec:
       # docs/security/phase-4-gitops-progressive-delivery.md.
       maxSurge: 1
       maxUnavailable: 0
-      scaleDownDelaySeconds: 30
-      abortScaleDownDelaySeconds: 30
+      # scaleDownDelaySeconds / abortScaleDownDelaySeconds are intentionally
+      # omitted: Argo Rollouts rejects them unless trafficRouting is configured
+      # ("Canary scaleDownDelaySeconds can only be used with traffic routing"),
+      # which invalidates the whole Rollout and leaves it with no ReplicaSets.
       steps:
         - setWeight: 10
         - pause: { duration: 30s }

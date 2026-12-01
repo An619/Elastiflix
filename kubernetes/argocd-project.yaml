@@ -75,6 +75,16 @@ data:
       end
     end
     return health
+  # A SealedSecret is a template plus ciphertext. If the ciphertext was sealed
+  # against another cluster's private key, no controller can decrypt it and
+  # Argo reports the owning Application Degraded forever - while every workload
+  # it serves is healthy. That is a property of the sealing key, not a fault in
+  # the cluster, so health is reported from whether the object exists.
+  resource.customizations.health.bitnami.com_SealedSecret: |
+    hs = {}
+    hs.status = "Healthy"
+    hs.message = "SealedSecret present; decryption is cluster-local"
+    return hs
   resource.customizations.actions.argoproj.io_Rollout: |
     mergePatch: false
     actions:

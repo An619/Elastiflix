@@ -109,6 +109,37 @@ pod_ready() {
     -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Running")].status}{" "}{end}' 2>/dev/null | tr ' ' '\n' | grep -c True
 }
 
+# resolve_host <name>: echo an IPv4 address, or nothing if the name does not
+# resolve. Returns 0 either way - the caller decides what an empty result means.
+#
+# `getent` is glibc's, so it does not exist on Git Bash/MINGW64 or macOS.
+# Without a fallback the DNS check could only ever SKIP on Windows, which reads
+# as "you have not added the hosts entry" when the entry is present and
+# correct. Python is already a hard requirement of this repository.
+# `ping` is deliberately not used: Minikube's IP drops ICMP, so a resolved name
+# still fails to answer, and that is indistinguishable from a bad entry.
+resolve_host() {
+  local name="$1" out="" py extras
+  if command -v getent >/dev/null 2>&1; then
+    out=$(getent hosts "$name" 2>/dev/null | awk '{print $1; exit}')
+  fi
+  if [[ -z "$out" ]]; then
+    for py in python3 python py; do
+      command -v "$py" >/dev/null 2>&1 || continue
+      extras=""
+      [[ "$py" == "py" ]] && extras="-3"
+      out=$("$py" $extras -c 'import socket,sys
+try: print(socket.gethostbyname(sys.argv[1]))
+except Exception: sys.exit(1)' "$name" 2>/dev/null) || out=""
+      [[ -n "$out" ]] && break
+    done
+  fi
+  # Guard: the Microsoft Store python3 stub prints prose and exits 9009, so a
+  # bare -n test would accept "Python was not found..." as an address.
+  [[ "$out" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && printf '%s\n' "$out"
+  return 0
+}
+
 # exec_in <namespace> <selector> <shell command>: runs sh -c inside the first pod.
 exec_in() {
   local ns="$1" sel="$2" cmd="$3" pod
@@ -249,10 +280,11 @@ if [[ -z "$ingress_addr" ]]; then
   record SKIP "ingress has an address" "no IP yet - run 'minikube tunnel' in an admin shell"
 else
   record PASS "ingress has an address" "$ingress_addr"
-  if getent hosts elastiflix.local >/dev/null 2>&1; then
-    record PASS "elastiflix.local resolves" "$(getent hosts elastiflix.local | awk '{print $1}')"
+  host_ip=$(resolve_host elastiflix.local)
+  if [[ -n "$host_ip" ]]; then
+    record PASS "elastiflix.local resolves" "$host_ip"
   else
-    record SKIP "elastiflix.local resolves" "add it to /etc/hosts (see docs/runbooks)"
+    record SKIP "elastiflix.local resolves" "add it to the hosts file (see docs/runbooks)"
   fi
 fi
 

@@ -34,3 +34,8 @@ data-loader/coverage-python.xml
 scripts/coverage-scripts.xml
 .coverage
 .coverage.*
+
+# Local secret material and render scratch - never committed
+.secrets/
+secrets/
+render-tmp/

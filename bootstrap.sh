@@ -102,6 +102,8 @@ kubectl create secret generic backend-secret -n elastiflix \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo "🔄 8. Deploying Argo CD project and Applications (GitOps)..."
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f kubernetes/namespaces/namespaces.yaml
 kubectl apply -f kubernetes/argocd-project.yaml
 kubectl apply -f kubernetes/argocd-namespaces.yaml
 kubectl apply -f kubernetes/argocd-app.yaml
@@ -128,7 +130,7 @@ sed -i.bak "s|an619/elastiflix-backend:.*|an619/elastiflix-backend:${GIT_SHA}|" 
 sed -i.bak "s|an619/elastiflix-frontend:.*|an619/elastiflix-frontend:${GIT_SHA}|" \
   "${RENDER_DIR}/application/frontend/deployment.yaml"
 rm -f "${RENDER_DIR}"/application/*/deployment.yaml.bak
-kubectl apply -f "${RENDER_DIR}/application"
+kubectl apply -R -f "${RENDER_DIR}/application"
 
 echo "⏳ 10. Waiting for the application to become ready..."
 kubectl -n elastiflix rollout status deployment/backend --timeout=300s

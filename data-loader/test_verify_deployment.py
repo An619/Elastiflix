@@ -63,7 +63,7 @@ fi
 [[ "$args" == *"localhost:17700/healthz"* ]] && { echo "OK"; exit 0; }
 if [[ "$args" == *"localhost:17700/api/search"* ]]; then
   if [ "$mode" = "broken" ]; then echo '{"totalResults":0,"results":[]}'
-  else echo '{"totalResults":6,"results":[{"title":{"raw":"The Matrix Revolutions"}},{"title":{"raw":"The Animatrix"}}]}'; fi
+  else echo '{"totalResults":6,"results":[{"title":{"raw":"The Matrix Revolutions"},"_meta":{"rawHit":{}}},{"title":{"raw":"The Animatrix"},"_meta":{"rawHit":{}}}]}'; fi
   exit 0
 fi
 if [[ "$args" == *"localhost:17700/api/"* ]]; then
@@ -72,11 +72,11 @@ if [[ "$args" == *"localhost:17700/api/"* ]]; then
 fi
 [[ "$args" == *"localhost:17700/metrics"* ]] && { echo "# HELP elastiflix_http_responses_total"; exit 0; }
 
-if [[ "$args" == *"localhost:8080/api/search"* ]]; then
+if [[ "$args" == *"127.0.0.1:8080/api/search"* ]]; then
   if [ "$mode" = "broken" ]; then echo "  HTTP/1.1 502 Bad Gateway"; else echo "  HTTP/1.1 200 OK"; fi
   exit 0
 fi
-[[ "$args" == *"localhost:8080/"* ]] && { echo "<!DOCTYPE html><html><body><div></div></body></html>"; exit 0; }
+[[ "$args" == *"127.0.0.1:8080/"* ]] && { echo "<!DOCTYPE html><html><body><div></div></body></html>"; exit 0; }
 
 [[ "$args" == *"get ingress app-ingress"* ]] && { echo "192.168.49.2"; exit 0; }
 

@@ -22,6 +22,11 @@ spec:
       namespace: elastic-stack
     - server: https://kubernetes.default.svc
       namespace: monitoring
+    # The namespaces Application is cluster-scoped and is created in `default`,
+    # so the project must permit that destination or the app reports
+    # InvalidSpecError and never syncs.
+    - server: https://kubernetes.default.svc
+      namespace: default
   # Cluster-scoped kinds this repository legitimately manages.
   clusterResourceWhitelist:
     - group: ""

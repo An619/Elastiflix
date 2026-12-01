@@ -153,7 +153,8 @@ class VerifyDeploymentTests(unittest.TestCase):
         stub = self.tmp / "kubectl"
         stub.write_text(KUBECTL_STUB)
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-        self.env = dict(os.environ, PATH=f"{self.tmp}:{os.environ['PATH']}")
+        self.env = dict(os.environ,
+                        PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}")
 
     def run_script(self, mode, *args):
         env = dict(self.env, FAKE_MODE=mode)
@@ -169,6 +170,55 @@ class VerifyDeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Deployment is WORKING", result.stdout)
         self.assertNotIn("FAIL", result.stdout)
+
+    # --- name resolution must not depend on getent --------------------------
+    #
+    # `getent` ships with glibc; Git Bash/MINGW64 and macOS do not have it, so
+    # on those platforms the DNS check could only ever SKIP - reporting "no
+    # hosts entry" for a machine whose entry is present and correct.
+    def test_dns_check_survives_a_platform_without_getent(self):
+        fake = self.tmp / "nobin"
+        fake.mkdir()
+        (fake / "getent").write_text("#!/bin/sh\nexit 127\n")
+        (fake / "getent").chmod(0o755)
+        (fake / "python3").write_text("#!/bin/sh\nprintf '192.168.49.2\\n'\n")
+        (fake / "python3").chmod(0o755)
+
+        env = dict(self.env, FAKE_MODE="healthy",
+                   PATH=f"{fake}{os.pathsep}{self.env['PATH']}")
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--quick"],
+            capture_output=True, text=True, env=env, timeout=120,
+        )
+        lines = [l for l in result.stdout.splitlines()
+                 if "elastiflix.local resolves" in l]
+        self.assertTrue(lines, result.stdout + result.stderr)
+        self.assertIn("PASS", lines[0])
+        self.assertIn("192.168.49.2", lines[0])
+
+    def test_dns_check_still_skips_when_nothing_resolves(self):
+        fake = self.tmp / "nobin2"
+        fake.mkdir()
+        (fake / "getent").write_text("#!/bin/sh\nexit 127\n")
+        (fake / "getent").chmod(0o755)
+        # Shadow every interpreter the helper probes, not just python3. On a
+        # machine that also has `python` or the Windows `py` launcher, a failing
+        # python3 alone falls through to a real interpreter and resolves the
+        # name - passing on Linux and failing on Windows.
+        for name in ("python3", "python", "py"):
+            (fake / name).write_text("#!/bin/sh\nexit 1\n")
+            (fake / name).chmod(0o755)
+
+        env = dict(self.env, FAKE_MODE="healthy",
+                   PATH=f"{fake}{os.pathsep}{self.env['PATH']}")
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--quick"],
+            capture_output=True, text=True, env=env, timeout=120,
+        )
+        line = [l for l in result.stdout.splitlines()
+                if "elastiflix.local resolves" in l]
+        self.assertTrue(line, result.stdout + result.stderr)
+        self.assertIn("SKIP", line[0])
 
     def test_broken_deployment_exits_nonzero(self):
         result = self.run_script("broken")

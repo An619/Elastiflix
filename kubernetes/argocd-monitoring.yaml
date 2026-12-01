@@ -14,6 +14,7 @@ spec:
     # evaluation or the scrape contract without a review.
     targetRevision: 58.2.2
     helm:
+      skipCrds: true
       values: |
         alertmanager:
           # No approved notification destination, owner, or escalation policy
@@ -38,10 +39,10 @@ spec:
             retention: 7d
             resources:
               requests:
-                memory: 256Mi
+                memory: 512Mi
                 cpu: 100m
               limits:
-                memory: 512Mi
+                memory: 1500Mi
         grafana:
           # Lets the dashboard sidecar pick up ConfigMaps labelled
           # grafana_dashboard=1 from any namespace.

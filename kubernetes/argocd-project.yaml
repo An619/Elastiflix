@@ -9,7 +9,7 @@ metadata:
   name: elastiflix
   namespace: argocd
 spec:
-  description: Elastiflix workloads, dependency charts and the approved monitoring chart
+  description: Elastiflix workloads, dependency charts, the approved monitoring chart and its SLO rules
   sourceRepos:
     - https://github.com/An619/Elastiflix.git
     - https://prometheus-community.github.io/helm-charts

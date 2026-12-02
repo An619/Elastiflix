@@ -396,6 +396,16 @@ what the cluster actually said), `--json` (one JSON document on stdout, for a pi
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
+- Grafana: <http://grafana.local> — user `admin`, password:
+
+```bash
+kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+Dashboards → General holds the Elastiflix SLO dashboard. Its panels read the
+recording rules in `kubernetes/monitoring/`, which Argo CD now manages, so they
+populate once traffic has flowed for a few minutes.
+
 Searching takes a few minutes to become useful on a first start: Elasticsearch comes up empty and
 Logstash indexes the catalogue in the background. Watch it:
 

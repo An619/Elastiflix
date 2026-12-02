@@ -44,7 +44,6 @@ jobs:
             # parse-and-compare check cannot detect because YAML normalises it.
             - name: Check the dashboards ConfigMap matches its source
               run: |
-                  pip install PyYAML
                   python3 -m unittest data-loader.test_check_dashboards_configmap -v
                   python3 scripts/check-dashboards-configmap.py .
 

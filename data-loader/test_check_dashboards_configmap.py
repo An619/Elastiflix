@@ -140,7 +140,7 @@ class CheckDashboardsConfigMapTests(unittest.TestCase):
 
         result = run(CHECKER, self.tree.dir)
         self.assertEqual(1, result.returncode)
-        self.assertIn("no `data.", result.stderr + result.stdout)
+        self.assertIn("no `dashboards.ndjson: |` line", result.stderr + result.stdout)
 
     def test_not_a_git_repository_fails_with_a_readable_message(self) -> None:
         # The check reads HEAD, so a plain directory cannot satisfy it. The

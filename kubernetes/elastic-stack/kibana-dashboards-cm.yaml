@@ -1,8 +1,14 @@
+# GENERATED FILE - do not edit by hand.
+# Regenerate with: python scripts/generate-dashboards-configmap.py
+# Source: elk/kibana/dashboards.ndjson (read from the committed blob, not the working tree).
+# Drift is a CI failure: scripts/check-dashboards-configmap.py
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: elastiflix-kibana-dashboards
   namespace: elastic-stack
+  labels:
+    app: kibana-loader
 data:
   dashboards.ndjson: |
     {"id": "elastiflix-searches-over-time", "type": "lens", "attributes": {"title": "Searches over time", "description": "One bar per interval. The shape of demand.", "visualizationType": "lnsXY", "state": {"visualization": {"legend": {"isVisible": true, "position": "right"}, "valueLabels": "hide", "preferredSeriesType": "bar_stacked", "layers": [{"layerId": "L1", "accessors": ["cY"], "position": "top", "seriesType": "bar_stacked", "showGridlines": false, "layerType": "data", "xAccessor": "cX"}]}, "query": {"query": "http_path: \"/api/search\" and search_query: *", "language": "kuery"}, "filters": [], "datasourceStates": {"formBased": {"layers": {"L1": {"columns": {"cX": {"label": "@timestamp", "dataType": "date", "operationType": "date_histogram", "sourceField": "@timestamp", "isBucketed": true, "scale": "interval", "params": {"interval": "auto", "includeEmptyRows": true, "dropPartials": false}}, "cY": {"label": "Searches", "customLabel": true, "dataType": "number", "operationType": "count", "isBucketed": false, "scale": "ratio", "sourceField": "___records___", "params": {"emptyAsNull": true}}}, "columnOrder": ["cX", "cY"], "incompleteColumns": {}, "sampling": 1}}}}, "internalReferences": [], "adHocDataViews": {}}}, "references": [{"type": "index-pattern", "id": "elastiflix-logs", "name": "indexpattern-datasource-layer-L1"}]}

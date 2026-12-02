@@ -38,6 +38,16 @@ jobs:
             - name: Test the Elasticsearch snapshot client against a mocked API
               run: bash scripts/test-elasticsearch-snapshot.sh
 
+            # The dashboards ConfigMap is a copy of a source file, and nothing
+            # else can tell when the copy goes stale: the loader Job succeeds on
+            # stale dashboards. The tests cover the CRLF case, which a
+            # parse-and-compare check cannot detect because YAML normalises it.
+            - name: Check the dashboards ConfigMap matches its source
+              run: |
+                  pip install PyYAML
+                  python3 -m unittest data-loader.test_check_dashboards_configmap -v
+                  python3 scripts/check-dashboards-configmap.py .
+
             # --- Application tests ---
             - name: Test Frontend
               run: |

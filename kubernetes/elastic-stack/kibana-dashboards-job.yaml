@@ -1,0 +1,139 @@
+# Load the prebuilt Kibana dashboards on every Argo CD sync.
+#
+# Dashboards are saved objects in Kibana's internal index, not Kubernetes
+# resources, so there is no manifest that can create them: the only route is
+# POSTing the ndjson to Kibana's saved-objects API. This Job does that, using
+# the per-object endpoint rather than /_import, because _import runs the full
+# saved-object migration chain and rejects hand-written objects with no version
+# stamp ("Cannot read properties of undefined (reading 'currentIndexPatternId')").
+#
+# Image: kibana:9.1.0 is already pinned, already scanned by trivy, and already
+# present on the node - it ships curl. Adding curlimages/curl would be a new
+# supply-chain entry for one HTTP call.
+#
+# NetworkPolicy: kibana-loader-ingress and kibana-loader-egress in
+# network-policy.yaml admit the two directions this needs. `default-deny` blocks
+# everything else, so without them this Job times out rather than failing
+# clearly.
+#
+# Argo hook: PostSync with a fresh name each sync, so it re-runs on every sync
+# instead of being considered already-complete. `BeforeHookCreation` deletes the
+# previous run; without it Argo refuses to create a hook whose name already
+# exists.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kibana-dashboards-loader
+  namespace: elastic-stack
+  labels:
+    app: kibana-loader
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=upstream image is pinned to a reviewed release tag; digest pinning needs registry access from CI
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: kibana-loader
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        # 10001 rather than 1000: CKV_K8S_40 wants a UID above the host's user
+        # range. This container only reads a ConfigMap and speaks HTTP, so it
+        # does not need the image's default 1000.
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loader
+          image: docker.elastic.co/kibana/kibana:9.1.0
+          # Always, not IfNotPresent: CKV_K8S_15 requires it, and a hook that
+          # re-runs on every sync should not depend on a cached layer.
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              KB="http://kibana.elastic-stack.svc.cluster.local:5601"
+              SRC=/etc/dashboards/dashboards.ndjson
+
+              echo "Waiting for Kibana to answer on /api/status..."
+              for i in $(seq 1 60); do
+                if curl -fsS -o /dev/null --max-time 5 "$KB/api/status"; then
+                  echo "Kibana is up after ${i} attempts"
+                  break
+                fi
+                echo "  attempt ${i}: not ready"
+                sleep 10
+              done
+              curl -fsS -o /dev/null --max-time 5 "$KB/api/status" || {
+                echo "ERROR: Kibana never became reachable at $KB" >&2
+                exit 1
+              }
+
+              ok=0; failed=0
+              while IFS= read -r line; do
+                [ -z "$line" ] && continue
+                id=$(printf '%s' "$line" | sed -n 's/^{"id": "\([^"]*\)".*/\1/p')
+                type=$(printf '%s' "$line" | sed -n 's/^{"id": "[^"]*", "type": "\([^"]*\)".*/\1/p')
+                if [ -z "$id" ] || [ -z "$type" ]; then
+                  echo "SKIP (unparseable line)" >&2
+                  failed=$((failed + 1))
+                  continue
+                fi
+                # Strip the id/type prefix but keep the opening brace: sed
+                # consumes it, so it must be restored or the body is invalid
+                # JSON ("Invalid request payload JSON" from Kibana).
+                body="{"$(printf '%s' "$line" | sed 's/^{"id": "[^"]*", "type": "[^"]*", //')
+                code=$(printf '%s' "$body" | curl -s -o /tmp/resp -w '%{http_code}' \
+                  -X POST "$KB/api/saved_objects/${type}/${id}?overwrite=true" \
+                  -H 'kbn-xsrf: true' -H 'Content-Type: application/json' \
+                  --data-binary @-)
+                if [ "$code" = "200" ] || [ "$code" = "201" ]; then
+                  echo "OK   ${type}/${id}"
+                  ok=$((ok + 1))
+                else
+                  echo "FAIL ${type}/${id} -> HTTP ${code}: $(head -c 200 /tmp/resp)" >&2
+                  failed=$((failed + 1))
+                fi
+              done < "$SRC"
+
+              echo "Loaded ${ok}, failed ${failed}"
+              [ "$failed" -eq 0 ]
+          volumeMounts:
+            - name: dashboards
+              mountPath: /etc/dashboards
+              readOnly: true
+            # readOnlyRootFilesystem makes / unwritable, but the script writes
+            # the last error body to /tmp/resp, so /tmp needs its own scratch
+            # volume.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: dashboards
+          configMap:
+            name: elastiflix-kibana-dashboards
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

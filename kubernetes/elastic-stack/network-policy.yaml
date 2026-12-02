@@ -208,3 +208,47 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+# The dashboards Job loads saved objects into Kibana over the HTTP API. Both
+# directions must be allowed explicitly: `default-deny` at the top of this file
+# covers ingress and egress for every pod in the namespace, and kibana-ingress
+# admits only the ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kibana-loader-ingress
+  namespace: elastic-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: kibana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: kibana-loader
+      ports:
+        - protocol: TCP
+          port: 5601
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kibana-loader-egress
+  namespace: elastic-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: kibana-loader
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: kibana
+      ports:
+        - protocol: TCP
+          port: 5601

@@ -81,3 +81,15 @@ Every `checkov.io/skipN` is in the manifest it affects. Current set:
   `@elastic/eui` in the frontend production tree). They do not block because the
   gate is `--audit-level=high`; the full list is posted to the job summary.
   Fixing either requires a breaking upgrade, which is a separate reviewed change.
+- **Frontend dev-dependency advisories are excluded from the gate, not accepted.**
+  The frontend audit runs `npm audit --omit=dev --audit-level=high`, so 16
+  high-severity findings in the Create React App 5 build and test toolchain
+  (`react-scripts@5.0.1` and its transitive tree, including `svgo@1.3.2`,
+  `nth-check@1.0.2`, `serialize-javascript@4.0.0`, `postcss@7.0.39` and
+  `webpack-dev-server@4.15.2`) never reach the gate. The informational full audit
+  posts them to the job summary. This exclusion narrows what the gate sees rather
+  than evaluating the findings: no one has assessed whether a compromised build
+  dependency could reach the published assets, which this toolchain compiles. The
+  mitigation that does exist is that production images copy only the compiled
+  assets into the unprivileged NGINX stage, not the Node dependency tree. Review
+  this by 2027-02-22, or earlier if `react-scripts` is replaced.

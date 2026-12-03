@@ -31,6 +31,27 @@ jobs:
             - name: Set up Docker Buildx
               uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+            # A missing secret previously surfaced as a bare failure inside
+            # docker/login-action, with no indication whether the credential was
+            # absent or was rejected. This separates the two cases it can
+            # separate: absent is detectable here, expired is not - only Docker
+            # Hub can answer that, and it answers through the login step itself.
+            - name: Check Docker Hub credentials are present
+              env:
+                  DOCKER_HUB_USER: ${{ secrets.DOCKER_HUB_USER }}
+                  DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
+              run: |
+                  set -euo pipefail
+                  if [[ -z "${DOCKER_HUB_USER}" ]]; then
+                    echo "::error::DOCKER_HUB_USER is empty or unset. Add it under Settings > Secrets and variables > Actions."
+                    exit 1
+                  fi
+                  if [[ -z "${DOCKER_HUB_PASSWORD}" ]]; then
+                    echo "::error::DOCKER_HUB_PASSWORD is empty or unset. Add it under Settings > Secrets and variables > Actions."
+                    exit 1
+                  fi
+                  echo "Docker Hub credentials present for user ${DOCKER_HUB_USER}."
+
             - name: Log in to Docker Hub
               uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
               with:
@@ -77,8 +98,29 @@ jobs:
                   cosign sign --yes "$backend_ref"
                   signer='https://github.com/An619/Elastiflix/.github/workflows/docker-push.yml@refs/heads/main'
                   issuer='https://token.actions.githubusercontent.com'
-                  cosign verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$frontend_ref"
-                  cosign verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$backend_ref"
+                  # A signature is written synchronously but indexed
+                  # asynchronously: an immediate `cosign verify` can report "no
+                  # signatures found" while the certificate checks in the same
+                  # output show the signature was read. Retry with backoff so a
+                  # registry indexing lag does not fail a build whose artifact is
+                  # correctly signed.
+                  verify() {
+                    local ref="$1" attempt=1
+                    until cosign verify \
+                        --certificate-identity "$signer" \
+                        --certificate-oidc-issuer "$issuer" \
+                        "$ref"; do
+                      if (( attempt >= 5 )); then
+                        echo "::error::Signature for ${ref} not readable after ${attempt} attempts. The image is published; check the registry and re-run this job." >&2
+                        return 1
+                      fi
+                      echo "Verify attempt ${attempt} failed; retrying in $((attempt * 5))s..." >&2
+                      sleep $(( attempt * 5 ))
+                      attempt=$(( attempt + 1 ))
+                    done
+                  }
+                  verify "$frontend_ref"
+                  verify "$backend_ref"
 
             - name: Report published image digests
               env:

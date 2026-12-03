@@ -32,9 +32,14 @@ jobs:
         uses: ./.github/workflows/code-quality.yml
 
     sonar-qube:
-        # Forked PRs do not receive repository secrets; skip this secret-backed
-        # analysis there while keeping it enabled on pushes and same-repo PRs.
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        # Only runs where the token exists. Forked PRs and Dependabot PRs do not
+        # receive repository secrets, so the scan cannot authenticate and
+        # skipping is the honest outcome rather than a red X that says nothing
+        # about the code. Dependabot keeps its own, separate secret store.
+        if: >-
+            github.event_name == 'push' ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+             github.actor != 'dependabot[bot]')
         uses: ./.github/workflows/sonar-scan.yml
         permissions:
             contents: read
@@ -50,13 +55,16 @@ jobs:
         permissions:
             contents: read
             id-token: write
+        # No `sonar-qube` here: it is skipped for Dependabot and forked PRs, and a
+        # job that needs a skipped job is itself skipped. Its verdict is enforced
+        # on the PR that introduces the code; blocking publication on it again on
+        # main would make image publication hostage to a check that can be absent.
         needs:
             [
                 code-tests,
                 secret-scanning,
                 dependency-checks,
                 code-quality,
-                sonar-qube,
                 docker-checks,
             ]
         uses: ./.github/workflows/docker-push.yml

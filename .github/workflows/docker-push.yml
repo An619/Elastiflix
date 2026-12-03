@@ -98,8 +98,29 @@ jobs:
                   cosign sign --yes "$backend_ref"
                   signer='https://github.com/An619/Elastiflix/.github/workflows/docker-push.yml@refs/heads/main'
                   issuer='https://token.actions.githubusercontent.com'
-                  cosign verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$frontend_ref"
-                  cosign verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$backend_ref"
+                  # A signature is written synchronously but indexed
+                  # asynchronously: an immediate `cosign verify` can report "no
+                  # signatures found" while the certificate checks in the same
+                  # output show the signature was read. Retry with backoff so a
+                  # registry indexing lag does not fail a build whose artifact is
+                  # correctly signed.
+                  verify() {
+                    local ref="$1" attempt=1
+                    until cosign verify \
+                        --certificate-identity "$signer" \
+                        --certificate-oidc-issuer "$issuer" \
+                        "$ref"; do
+                      if (( attempt >= 5 )); then
+                        echo "::error::Signature for ${ref} not readable after ${attempt} attempts. The image is published; check the registry and re-run this job." >&2
+                        return 1
+                      fi
+                      echo "Verify attempt ${attempt} failed; retrying in $((attempt * 5))s..." >&2
+                      sleep $(( attempt * 5 ))
+                      attempt=$(( attempt + 1 ))
+                    done
+                  }
+                  verify "$frontend_ref"
+                  verify "$backend_ref"
 
             - name: Report published image digests
               env:

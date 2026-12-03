@@ -62,10 +62,13 @@ class Tree:
             target = self.dir / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
-        (self.dir / ".gitattributes").write_text(
-            "* text=auto eol=lf\n", encoding="utf-8"
-        )
+        # No .gitattributes here, and core.autocrlf off for this repository:
+        # this fixture needs line endings left exactly as written, otherwise no
+        # CRLF blob can ever reach `git show` and the case under test vanishes.
+        # The config must follow `git init` - there is nothing to configure
+        # before a repository exists.
         git(self.dir, "init", "-q")
+        git(self.dir, "config", "core.autocrlf", "false")
         self.commit("fixture")
 
     def path(self, relative: Path) -> Path:

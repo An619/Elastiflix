@@ -45,8 +45,13 @@ jobs:
                     coverage run --include="index-data.py" test_index_data.py
                     coverage xml -o coverage-python.xml )
                   # The CI gate scripts. They decide whether the pipeline passes,
-                  # so their own branches are measured rather than assumed.
-                  coverage run --source=scripts -m unittest data-loader/test_validate_observability.py
+                  # so their own branches are measured rather than assumed. Every
+                  # gate script needs its tests listed here: a script whose tests
+                  # are not run reads as 0% covered, and the gate fails on code
+                  # that is in fact exercised.
+                  coverage run --source=scripts -m unittest \
+                      data-loader/test_validate_observability.py \
+                      data-loader/test_check_dashboards_configmap.py
                   coverage xml -o scripts/coverage-scripts.xml
             - name: SonarCloud Scan
               uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1

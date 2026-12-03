@@ -14,6 +14,9 @@ Two properties make or break this kind of check, and both are tested here:
 """
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import shutil
 import subprocess
 import sys
@@ -35,7 +38,60 @@ GIT_IDENTITY = [
 ]
 
 
-def run(script: Path, root: Path) -> subprocess.CompletedProcess:
+class Result:
+    """What a gate script returned, whichever way it was invoked."""
+
+    def __init__(self, returncode: int, stdout: str) -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        # Empty by construction: `main` writes diagnostics to stdout, and an
+        # unexpected exception surfaces as a failed assertion on returncode.
+        self.stderr = ""
+
+
+_loaded: dict[str, object] = {}
+
+
+def load(script: Path):
+    """Import a gate script once, without running its `__main__` block."""
+    key = str(script)
+    if key not in _loaded:
+        spec = importlib.util.spec_from_file_location(
+            "measured_" + script.stem.replace("-", "_"), script
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _loaded[key] = module
+    return _loaded[key]
+
+
+def run(script: Path, root: Path) -> Result:
+    """Call the script's `main` in this process.
+
+    In-process rather than subprocess so that coverage measures the script: a
+    child process is invisible to the coverage tool, which is why the gate
+    scripts read as 0% covered even when every branch of them is exercised.
+    `test_cli_entry_point_agrees_with_in_process_main` proves the command-line
+    path behaves the same.
+    """
+    buffer = io.StringIO()
+    returncode = 0
+    with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+        try:
+            returncode = load(script).main([str(script), str(root)])
+        except SystemExit as exit_:
+            # `main` signals a failed check with `SystemExit`, exactly as the
+            # command-line path does. Its payload is the message to a human.
+            if isinstance(exit_.code, str):
+                buffer.write(exit_.code)
+                returncode = 1
+            else:
+                returncode = exit_.code or 0
+    return Result(returncode, buffer.getvalue())
+
+
+def run_cli(script: Path, root: Path) -> subprocess.CompletedProcess:
+    """Run the script the way CI and a human do: as a command."""
     return subprocess.run(
         [sys.executable, str(script), str(root)],
         capture_output=True,
@@ -97,6 +153,18 @@ class CheckDashboardsConfigMapTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tree = Tree()
         self.addCleanup(self.tree.cleanup)
+
+    def test_cli_entry_point_agrees_with_in_process_main(self) -> None:
+        """`main` is called in-process for coverage; CI calls it as a command.
+
+        If the two diverged, every coverage number above would describe code that
+        CI does not actually run.
+        """
+        in_process = run(CHECKER, self.tree.dir)
+        cli = run_cli(CHECKER, self.tree.dir)
+        self.assertEqual(0, cli.returncode, cli.stderr)
+        self.assertEqual(in_process.returncode, cli.returncode)
+        self.assertEqual(in_process.stdout, cli.stdout)
 
     def test_committed_tree_matches(self) -> None:
         result = run(CHECKER, self.tree.dir)
@@ -184,6 +252,6 @@ class GenerateDashboardsConfigMapTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertNotIn(b"\r", self.tree.path(CONFIGMAP).read_bytes())
 
-
+ 
 if __name__ == "__main__":
     unittest.main()

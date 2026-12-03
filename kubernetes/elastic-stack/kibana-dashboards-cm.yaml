@@ -1,3 +1,7 @@
+# GENERATED FILE - do not edit by hand.
+# Regenerate with: python scripts/generate-dashboards-configmap.py
+# Source: elk/kibana/dashboards.ndjson (read from the committed blob, not from the working tree).
+# Drift is a CI failure: scripts/check-dashboards-configmap.py
 apiVersion: v1
 kind: ConfigMap
 metadata:

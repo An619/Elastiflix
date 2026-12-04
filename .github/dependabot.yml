@@ -148,7 +148,9 @@ updates:
       interval: monthly
     open-pull-requests-limit: 3
     ignore:
-      # Node majors are taken with the frontend framework migration, not alone.
+      # Node 22 is Maintenance LTS until 30 April 2027, so this is not urgent.
+      # The move to Node 24 is taken with the frontend framework migration,
+      # because both touch the same Dockerfile and build toolchain.
       - dependency-name: node
         update-types:
           - version-update:semver-major

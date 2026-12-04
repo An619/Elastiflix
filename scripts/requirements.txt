@@ -1,0 +1,15 @@
+# Python dependencies for the gate scripts in this directory.
+#
+# Declared here rather than inline in CI so a contributor can run the same
+# checks CI runs without reading workflow YAML. Every consumer installs this
+# file; these pins are the single source of truth.
+#
+# scripts/validate-observability.py imports yaml and, for PromQL validation,
+# promql_parser. The other gate scripts are stdlib-only.
+#
+# Usage:
+#   python -m venv .venv
+#   .venv/bin/pip install -r scripts/requirements.txt
+#   .venv/bin/python scripts/validate-observability.py
+PyYAML==6.0.3
+promql-parser==0.12.0

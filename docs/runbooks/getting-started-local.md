@@ -496,7 +496,7 @@ python3 -m unittest data-loader.test_verify_deployment -v
 ### C5. Prometheus rules and Grafana dashboards
 
 ```bash
-python3 -m venv /tmp/obs && /tmp/obs/bin/pip install --quiet pyyaml promql-parser
+python3 -m venv /tmp/obs && /tmp/obs/bin/pip install --quiet -r scripts/requirements.txt
 /tmp/obs/bin/python scripts/validate-observability.py
 ```
 

@@ -37,8 +37,10 @@ jobs:
             - name: Generate Python Coverage
               run: |
                   python3 -m pip install --upgrade pip # NOSONAR - CI-only tooling
-                  # coverage + the two imports the gate scripts need.
-                  pip install coverage PyYAML promql-parser # NOSONAR - CI-only tooling
+                  # coverage for the measurement, plus the pinned imports the gate
+                  # scripts need. The pins live in scripts/requirements.txt so the
+                  # workflow and a local run cannot drift apart.
+                  pip install coverage -r scripts/requirements.txt # NOSONAR - CI-only tooling
                   # The catalogue loader, measured from its own directory so the
                   # hyphenated module name resolves.
                   ( cd data-loader

@@ -36,7 +36,7 @@ cd backend  && npm ci && npm run test:coverage   # 26+ tests, lcov → sonar
 cd ../frontend && npm ci --legacy-peer-deps && CI=true npm test -- --watchAll=false
 cd ../data-loader && python3 test_index_data.py
 cd ../terraform && terraform fmt -check -recursive && terraform init -backend=false && terraform validate
-python3 -m unittest data-loader/test_validate_observability.py   # needs PyYAML + promql-parser
+python3 -m unittest data-loader/test_validate_observability.py   # needs scripts/requirements.txt
 bash scripts/test-elasticsearch-snapshot.sh
 ```
 

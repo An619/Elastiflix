@@ -1,0 +1,8 @@
+{
+    "[yaml]": {
+        "editor.formatOnSave": false
+    },
+    "[github-actions-workflow]": {
+        "editor.formatOnSave": false
+    }
+}

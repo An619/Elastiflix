@@ -151,7 +151,7 @@ class VerifyDeploymentTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.tmp)]))
         stub = self.tmp / "kubectl"
-        stub.write_text(KUBECTL_STUB)
+        stub.write_text(KUBECTL_STUB, encoding="utf-8")
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
         self.env = dict(os.environ,
                         PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}")
@@ -179,9 +179,11 @@ class VerifyDeploymentTests(unittest.TestCase):
     def test_dns_check_survives_a_platform_without_getent(self):
         fake = self.tmp / "nobin"
         fake.mkdir()
-        (fake / "getent").write_text("#!/bin/sh\nexit 127\n")
+        (fake / "getent").write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
         (fake / "getent").chmod(0o755)
-        (fake / "python3").write_text("#!/bin/sh\nprintf '192.168.49.2\\n'\n")
+        (fake / "python3").write_text(
+            "#!/bin/sh\nprintf '192.168.49.2\\n'\n", encoding="utf-8"
+        )
         (fake / "python3").chmod(0o755)
 
         env = dict(self.env, FAKE_MODE="healthy",
@@ -199,14 +201,14 @@ class VerifyDeploymentTests(unittest.TestCase):
     def test_dns_check_still_skips_when_nothing_resolves(self):
         fake = self.tmp / "nobin2"
         fake.mkdir()
-        (fake / "getent").write_text("#!/bin/sh\nexit 127\n")
+        (fake / "getent").write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
         (fake / "getent").chmod(0o755)
         # Shadow every interpreter the helper probes, not just python3. On a
         # machine that also has `python` or the Windows `py` launcher, a failing
         # python3 alone falls through to a real interpreter and resolves the
         # name - passing on Linux and failing on Windows.
         for name in ("python3", "python", "py"):
-            (fake / name).write_text("#!/bin/sh\nexit 1\n")
+            (fake / name).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             (fake / name).chmod(0o755)
 
         env = dict(self.env, FAKE_MODE="healthy",

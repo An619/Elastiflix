@@ -401,7 +401,10 @@ class CheckovGateTests(unittest.TestCase):
 
     def write(self, payload, name="report.json"):
         path = self.tmp / name
-        path.write_text(payload if isinstance(payload, str) else json.dumps(payload))
+        path.write_text(
+            payload if isinstance(payload, str) else json.dumps(payload),
+            encoding="utf-8",
+        )
         return path
 
     def report(self, failed=(), skipped=()):

@@ -39,3 +39,6 @@ scripts/coverage-scripts.xml
 .secrets/
 secrets/
 render-tmp/
+
+# Vite build output
+frontend/dist/

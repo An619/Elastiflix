@@ -226,7 +226,7 @@ services:
       # The browser talks to the backend directly, so this must be a host it
       # can reach — localhost by default, or the EC2 public IP/DNS via
       # PUBLIC_HOST (see "Running on an AWS EC2 instance" in README-ELK.md).
-      - REACT_APP_ES_API=http://${PUBLIC_HOST:-localhost}:17700/api
+      - VITE_ES_API=http://${PUBLIC_HOST:-localhost}:17700/api
     ports:
       - "3000:3000"
     volumes:

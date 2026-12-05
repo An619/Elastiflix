@@ -28,7 +28,7 @@ jobs:
               run: |
                   cd frontend
                   npm ci --ignore-scripts --legacy-peer-deps # NOSONAR - reproducible install from lockfile; lifecycle scripts disabled
-                  CI=true npm test -- --watchAll=false --coverage --collectCoverageFrom="src/**/*.{js,jsx}"
+                  npm run coverage # NOSONAR - reproducibility comes from the lockfile
             - name: Generate Backend Coverage
               run: |
                   cd backend

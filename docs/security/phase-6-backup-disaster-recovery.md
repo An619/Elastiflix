@@ -19,7 +19,7 @@ non-conforming snapshot name).
 |---|---|---|
 | Elasticsearch snapshot/SLM tooling | **Delivered on this branch** — was absent from `main`, only on PR #32 | `git diff origin/main origin/arena-90ec80bf` lists `scripts/elasticsearch-snapshot.sh` as added; restored here as `scripts/elasticsearch-snapshot.sh` + mocked test |
 | Terraform state bucket durability | **Partially configured** — `encrypt = true` and a DynamoDB lock table, but no versioning/PITR proven | `terraform/backend.tf` |
-| MinIO | Present, demo-only, placeholder credentials | `minio.yaml` |
+| MinIO | **Removed** — was demo-only with placeholder credentials and never a backup target | deleted in #58 |
 | Velero | **Absent, and no longer claimed** — `README.md` used to mention it; this branch removed that claim (see `docs/audit/repository-architecture.md` finding A5). No manifests, no namespace | `grep -rn velero` returns only audit documents |
 | Restore ever tested | **No** | no snapshot has been taken |
 

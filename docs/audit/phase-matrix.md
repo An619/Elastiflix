@@ -153,7 +153,7 @@ validator wired into CI. Alert delivery, scraping and SLO accuracy remain **unve
 | Elasticsearch snapshot/SLM tooling | **GAP: only on PR #32** | `scripts/elasticsearch-snapshot.sh`, `scripts/test-elasticsearch-snapshot.sh` exist only on `origin/arena-90ec80bf`; absent from `main` |
 | SLM policy / restore drill docs | **GAP: only on PR #32** | `docs/security/phase-6-backup-disaster-recovery.md` |
 | Terraform state protection | **Present** | S3 backend (`encrypt = true`) + `terraform-locks` DynamoDB table; **no** versioning/PITR proven from code |
-| Object storage (MinIO) | **Present but demo-only** | `minio.yaml`, placeholder credentials; not a backup target |
+| Object storage (MinIO) | **Removed** | `minio.yaml` was demo-only with placeholder credentials and never a backup target; deleted in #58 |
 | Velero | **Absent** | `README.md` mentions it; no manifests, no `credentials-velero` handling beyond `.gitignore` |
 | Restore verification | **Unverified — cluster + AWS required** | no snapshot was ever taken |
 

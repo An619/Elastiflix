@@ -160,7 +160,7 @@ Works the same way, with a few things to get right first:
   ```bash
   sudo sysctl -w vm.max_map_count=262144
   ```
-- **`PUBLIC_HOST`**: the frontend's `REACT_APP_ES_API` URL is baked into the JS bundle
+- **`PUBLIC_HOST`**: the frontend's `VITE_ES_API` URL is baked into the JS bundle
   at build time, so it must point at a host your browser can actually reach — not
   `localhost`, which on EC2 means your own laptop. Set it to the instance's public
   IP/DNS before starting:

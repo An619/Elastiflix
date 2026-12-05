@@ -410,7 +410,7 @@ For the frontend:
 ```bash
 cd ../frontend
 npm install --force
-REACT_APP_ES_API=http://localhost:17700/api npm start
+VITE_ES_API=http://localhost:17700/api npm start
 ```
 
 `--force` isn't optional here — `react-scripts@5.0.1`'s peer dependency on

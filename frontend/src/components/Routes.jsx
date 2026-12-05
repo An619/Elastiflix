@@ -1,8 +1,8 @@
 import React from 'react';
 import { Route, Switch, Redirect } from "react-router-dom";
 import SearchPage from './SearchPage';
-import Home from './Home.js';
-import Layout from './Layout.js';
+import Home from './Home.jsx';
+import Layout from './Layout.jsx';
 import Movie from './Movie';
 
 

@@ -3,6 +3,7 @@
  * jest.mock is hoisted; the factory replaces the shared connector that
  * every component imports from services/SearchConnector.
  */
+import { vi } from "vitest";
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -30,11 +31,12 @@ const searchResponse = (results) => ({
   facets: {},
 });
 
-jest.mock("../services/SearchConnector", () => ({
+vi.mock("../services/SearchConnector", () => ({
   __esModule: true,
   default: {
-    // NOTE: react-scripts sets resetMocks: true, which wipes jest.fn
-    // implementations. Plain functions survive; do not switch back to jest.fn.
+    // Plain functions rather than vi.fn(): the mock factory must not depend on
+    // mock state being reset between files, and a plain function cannot be
+    // wiped by a future resetMocks setting.
     onSearch: async () => searchResponse([stubMovie(1, "Mock Movie")]),
     onAutocomplete: async () => ({
       autocompletedSuggestions: {},

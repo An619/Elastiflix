@@ -470,7 +470,7 @@ cd backend && npm ci && CI=true npm test; cd ..
 ### C3. Frontend tests
 
 ```bash
-cd frontend && npm ci && CI=true npx react-scripts test --watchAll=false; cd ..
+cd frontend && npm ci && npm test; cd ..
 ```
 
 **Expected:**

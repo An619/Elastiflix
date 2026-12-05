@@ -54,12 +54,14 @@ jobs:
                   # --ignore-scripts: the four packages here that define install
                   # scripts (core-js, core-js-pure, @parcel/watcher, fsevents) only
                   # print funding/sponsorship output; none of them compile or
-                  # download anything the build needs. Verified: tests and
-                  # `react-scripts build` both pass with the flag. Without it an
+                  # download anything the build needs. Verified: `npm test` and
+                  # `npm run build` both pass with the flag. Without it an
                   # install script is arbitrary code from the dependency tree
                   # running on the runner with the workflow's token.
                   npm ci --ignore-scripts --legacy-peer-deps
-                  CI=true npm test -- --watchAll=false
+                  # vitest run: exits non-zero on failure, unlike the CRA
+                  # watcher, so no CI=true or --watchAll=false is needed.
+                  npm test
             - name: Build Frontend
               run: |
                   cd frontend

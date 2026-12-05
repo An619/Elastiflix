@@ -11,5 +11,5 @@
 #   python -m venv .venv
 #   .venv/bin/pip install -r scripts/requirements.txt
 #   .venv/bin/python scripts/validate-observability.py
-PyYAML==6.0.3
+PyYAML==6.0.4
 promql-parser==0.12.0

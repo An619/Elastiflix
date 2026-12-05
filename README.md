@@ -250,6 +250,9 @@ CI enforces **≥ 80% coverage on new code** via the SonarCloud Quality Gate.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to work on this repo (gates, layout, PR rules)
 - [SECURITY.md](SECURITY.md) — vulnerability reporting & security posture
 - [docs/adr](docs/adr/README.md) — architecture decision records (why GitOps, why SHA tags, why canary)
+- [docs/security](docs/security/phase-1-cicd-devsecops.md) — phases 1-6: CI/CD gates, Kubernetes hardening, GitOps, observability, backup and DR
+- [docs/runbooks/phase-7-finops-demo-cost-controls.md](docs/runbooks/phase-7-finops-demo-cost-controls.md) — phase 7: AWS Budgets, actual and forecast alerts at four thresholds
+- [docs/runbooks/phase-validation-minikube-to-eks.md](docs/runbooks/phase-validation-minikube-to-eks.md) — prove each phase on Minikube before migrating to EKS
 
 ## 🤝 Contributing
 

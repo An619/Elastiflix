@@ -92,7 +92,7 @@
   <g font-size="10.5">
     <rect x="84" y="388" width="412" height="22" rx="9" fill="#1a2547" fill-opacity="0.55" stroke="#3a4d7d" stroke-opacity="0.5"/>
     <rect x="92" y="395" width="8" height="8" rx="2" fill="#34d399"/>
-    <text x="110" y="403.5"><tspan font-weight="700" fill="#dce6ff">Tests</tspan><tspan fill="#93a6d0"> — jest 13/13 · node --test 38/38 · terraform validate</tspan></text>
+    <text x="110" y="403.5"><tspan font-weight="700" fill="#dce6ff">Tests</tspan><tspan fill="#93a6d0"> — vitest 13/13 · node --test 38/38 · terraform validate</tspan></text>
 
     <rect x="84" y="415" width="412" height="22" rx="9" fill="#1a2547" fill-opacity="0.55" stroke="#3a4d7d" stroke-opacity="0.5"/>
     <rect x="92" y="422" width="8" height="8" rx="2" fill="#34d399"/>
@@ -132,6 +132,14 @@
   <rect x="404" y="659" width="82" height="20" rx="10" fill="#1b2a4a" stroke="#3a4d7d"/>
   <text x="445" y="673" text-anchor="middle" font-size="10px" font-weight="700" fill="#a9bcdf">:&lt;git-sha&gt;</text>
   <text x="290" y="730" text-anchor="middle" font-size="10" fill="#7288b3" font-style="italic">image tag always equals the commit SHA — provenance is built in</text>
+
+  <!-- standards card: fills the space panels 2 and 3 already use -->
+  <rect x="70" y="742" width="440" height="86" rx="12" fill="#141f38" stroke="#31456f" stroke-dasharray="5 4"/>
+  <rect x="70" y="742" width="5" height="86" rx="2.5" fill="#22d3ee"/>
+  <text x="94" y="766" font-size="10" font-weight="700" fill="#7fe3f7" letter-spacing="1.6">ENFORCED BY CI, NOT BY CONVENTION</text>
+  <text x="94" y="785" font-size="9.5" fill="#b8c7e8">Checkov JSON report — no unsuppressed finding,</text>
+  <text x="94" y="800" font-size="9.5" fill="#b8c7e8">and every suppression carries a written reason</text>
+  <text x="94" y="817" font-size="9.5" fill="#b8c7e8">Gates fail &#183; never --soft-fail, never a bare skip</text>
 
   <!-- ===== STEP 2 panel ===== -->
   <rect x="580" y="140" width="470" height="706" rx="16" fill="url(#panelGrad)" stroke="#22304f" stroke-width="1.5"/>

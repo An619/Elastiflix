@@ -51,7 +51,7 @@ Sanity checks: `curl -s localhost:17700/healthz` → `OK` · `curl -s localhost:
 
 Open **GitHub Actions** and walk left → right:
 
-1. `code-tests` — jest (frontend), `node --test` (backend, mocked Redis/RabbitMQ), `terraform validate`, kubeconform.
+1. `code-tests` — vitest (frontend), `node --test` (backend, mocked Redis/RabbitMQ), `terraform validate`, kubeconform.
 2. `secret-scanning` — Gitleaks.
 3. `dependency-checks` — prod-only `npm audit --omit=dev --audit-level=high`, pip-audit.
 4. `code-quality` — Hadolint on all four Dockerfiles.
@@ -86,7 +86,7 @@ Immutability + provenance. `kubectl describe` tells you exactly which commit run
 The backend degrades gracefully: cache reads/writes fail open (search still works, `cache_hit` just stops incrementing), and event publishing is wrapped in try/catch — the request never fails because observability infra is unhealthy.
 
 **Why is the frontend a Rollout but the backend a plain Deployment?**
-The frontend is the user-visible surface where canary analysis (errors/latency at 20% traffic) has the highest payoff and rollback is cheapest. The backend is idempotent and stateless; its rollout strategy is a deliberate trade-off (Blue/Green or analysis templates would be the next step).
+The frontend is the user-visible surface where canary analysis (errors/latency at 10% traffic, before promotion to 25/50/100%) has the highest payoff and rollback is cheapest. The backend is idempotent and stateless; its rollout strategy is a deliberate trade-off (Blue/Green or analysis templates would be the next step).
 
 **How does SonarCloud block a PR?**
 Quality Gate on new code: 0 new issues/vulnerabilities, ≥ 80% coverage on new lines, 0% duplication. The check is a required status — PRs can't merge red.
@@ -101,7 +101,7 @@ A single node can't allocate a replica on the same node, so the primary shard is
 Frontend: `kubectl argo rollouts undo rollout/frontend -n elastiflix` (or `abort`). Backend: `kubectl rollout undo deploy/backend -n elastiflix`. GitOps-wise: revert the commit that bumped the tag — Argo CD reconciles everything back automatically.
 
 **Why is there still a `checkov.io/skip` list?**
-Both Checkov frameworks are hard gates. The Kubernetes scan reports **0 unsuppressed findings**; 30 suppressions remain, each an annotation on the workload it applies to with a written reason (digest pinning needs registry access; Filebeat needs root and hostPath to read node logs; upstream images hard-code their non-root UIDs). `scripts/check-checkov-report.py` fails the build if a finding appears without one, or if a suppression has no reason. Nothing is silently ignored.
+Both Checkov frameworks are hard gates. The Kubernetes scan reports **0 unsuppressed findings**; 31 suppressions remain, each an annotation on the workload it applies to with a written reason (digest pinning needs registry access; Filebeat needs root and hostPath to read node logs; upstream images hard-code their non-root UIDs). `scripts/check-checkov-report.py` fails the build if a finding appears without one, or if a suppression has no reason. Nothing is silently ignored.
 
 **How would this scale?**
 ES: dedicated master/data nodes, shard count tuned to the index budget. Backend: HPA on CPU + RPS (metrics already exposed). Frontend is static behind nginx — trivially horizontal. Redis: add a replica + Sentinel. RabbitMQ: quorum queues at higher throughput.

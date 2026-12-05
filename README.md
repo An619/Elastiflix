@@ -221,7 +221,7 @@ ansible/           Cluster bootstrap (Argo CD · External Secrets · ALB control
 cd backend && npm ci && npm run test:coverage      # lcov in backend/coverage/
 
 # frontend — 13 tests (CRA/jest)
-cd frontend && npm ci --legacy-peer-deps && CI=true npm test -- --watchAll=false
+cd frontend && npm ci --legacy-peer-deps && npm test
 
 # data-loader — 8 tests, zero third-party deps required
 cd data-loader && python3 test_index_data.py

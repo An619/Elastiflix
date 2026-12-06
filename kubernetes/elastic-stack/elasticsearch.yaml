@@ -56,6 +56,12 @@ spec:
               value: "false"
             - name: xpack.security.http.ssl.enabled
               value: "false"
+            # Filesystem snapshot repository root. Elasticsearch refuses to
+            # register an fs repository unless the location is listed here, and
+            # the setting can only be supplied as configuration. Without it no
+            # snapshot can be taken from this local cluster at all.
+            - name: path.repo
+              value: "/usr/share/elasticsearch/data/snapshots"
           resources:
             requests:
               cpu: "250m"

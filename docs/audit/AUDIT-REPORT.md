@@ -177,8 +177,9 @@ design (main-only).
 
 ## 7. What remains unverified
 
-This is the honest boundary of the work. Six rows were exercised on a live Minikube cluster on
-2026-12-01 and 2026-12-06; the rest were not, because no AWS resources were created.
+This is the honest boundary of the work. Eight rows were exercised on a live Minikube cluster or
+against the repository settings on 2026-12-01 and 2026-12-06; FinOps was not, because no AWS
+resources were created.
 
 | Area | Unverified claim | Safe operator check |
 | --- | --- | --- |
@@ -191,7 +192,7 @@ This is the honest boundary of the work. Six rows were exercised on a live Minik
 | Observability | **Verified 2026-12-06** — 13/16 scrape targets healthy (both backend pods scraped on :17700); `count(ALERTS)` returns 12 series so rules are evaluating; the 3 down targets are `kube-scheduler`, `kube-controller-manager` and `kube-etcd`, which bind to 127.0.0.1 on Minikube and are unreachable by design; dashboard rendering still unproven | `up{job=…}` and `ALERTS{}` in Prometheus |
 | Backup / DR | **Partially verified 2026-12-06** — a filesystem snapshot of `elastiflix-movies` restored to `restored_elastiflix-movies` with matching counts (6959), 1 shard, 0 failures, after adding `path.repo` in #67. The delivered script still creates only S3 repositories, so it is unexercised and RPO/RTO remain unproven | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
 | FinOps | Budget alert delivers | `aws budgets describe-budget` + one SNS test publish |
-| Branch protection | Checks are *required*, not advisory | Repo settings (API returned 403) |
+| Branch protection | **Verified 2026-12-06** — a direct push to `main` is rejected by a repository ruleset (`GH013`), naming "Changes must be made through a pull request" and "6 of 6 required status checks are expected" | Attempt a direct push to `main` → expect rejection |
 The canary was run on Minikube on 2026-12-01 and completed all ten steps. The three analysis steps each passed on real data (0.6 req/s, 0% 5xx), and both queries are written to fail if Prometheus returns nothing.
 Backup/DR was fixed in two steps after the gap was first recorded. `path.repo` was added to the
 Elasticsearch StatefulSet in #67, which allowed a filesystem repository to be registered; a

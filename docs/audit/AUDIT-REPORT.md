@@ -188,7 +188,7 @@ This is the honest boundary of the work. Six rows were exercised on a live Minik
 | Read-only root FS | **Verified 2026-12-06** — `touch /etc/rotest` returns `Read-only file system` | `touch /usr/…` → expect `EROFS` |
 | Autoscaling | **Partially verified 2026-12-06** — both HPAs read live CPU (`2%/70%`, `1%/70%`) after enabling metrics-server; scale-up under load and the PDB's effect are still unproven | Load loop, watch `kubectl get hpa,pdb` |
 | Progressive delivery | **Ran on a live cluster 2026-12-01**: full 10→25→50→100 canary, three AnalysisRuns all Successful with real Prometheus data; abort-on-failure still unproven | `kubectl argo rollouts get rollout frontend -w` during a bad revision |
-| Observability | Prometheus scrapes `/metrics`; rules evaluate; dashboard renders | `up{job=…}` and `ALERTS{}` in Prometheus |
+| Observability | **Verified 2026-12-06** — 13/16 scrape targets healthy (both backend pods scraped on :17700); `count(ALERTS)` returns 12 series so rules are evaluating; the 3 down targets are `kube-scheduler`, `kube-controller-manager` and `kube-etcd`, which bind to 127.0.0.1 on Minikube and are unreachable by design; dashboard rendering still unproven | `up{job=…}` and `ALERTS{}` in Prometheus |
 | Backup / DR | Snapshot creates and restores; RPO 24h / RTO 4h | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
 | FinOps | Budget alert delivers | `aws budgets describe-budget` + one SNS test publish |
 | Branch protection | Checks are *required*, not advisory | Repo settings (API returned 403) |

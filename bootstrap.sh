@@ -20,6 +20,9 @@ echo "🚀 1. Starting Minikube..."
 # policy until traffic that should be blocked gets through.
 minikube start --cpus=4 --memory=7500 --disk-size=30g --cni=calico
 minikube addons enable ingress
+# Without metrics-server the HPAs report `cpu: <unknown>` and never scale,
+# which looks like a broken HorizontalPodAutoscaler rather than a missing addon.
+minikube addons enable metrics-server
 
 echo "🐳 2. Building and loading local images..."
 # Build what this checkout actually contains instead of loading whatever

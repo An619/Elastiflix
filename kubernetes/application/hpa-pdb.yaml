@@ -1,9 +1,10 @@
 # HorizontalPodAutoscalers and PodDisruptionBudgets for the Elastiflix
 # application namespace.
 #
-# HPA requires metrics-server, which this repository does not install; on a
-# cluster without it the HPA reports <unknown> and leaves the desired replica
-# count untouched. See docs/security/phase-2-kubernetes-hardening.md.
+# HPA requires metrics-server. bootstrap.sh enables it, so a cluster built from
+# this repository reports live CPU; on a cluster without it the HPA reports
+# <unknown> and leaves the desired replica count untouched. See
+# docs/security/phase-2-kubernetes-hardening.md.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

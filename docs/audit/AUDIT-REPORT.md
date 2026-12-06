@@ -187,11 +187,12 @@ cluster was provisioned and no AWS resources were created.
 | NetworkPolicy | Default-deny enforced in both directions | `kubectl exec` backend→ES and unrelated-ns→backend → expect timeout |
 | Read-only root FS | Containers survive without a writable root | `touch /usr/…` → expect `EROFS` |
 | Autoscaling | HPA scales 2→6 at 70% CPU; PDB keeps `minAvailable: 1` | Load loop, watch `kubectl get hpa,pdb` |
-| Progressive delivery | Canary aborts on a failed analysis | `kubectl argo rollouts get rollout frontend -w` during a bad revision |
+| Progressive delivery | **Ran on a live cluster 2026-12-01**: full 10→25→50→100 canary, three AnalysisRuns all Successful with real Prometheus data; abort-on-failure still unproven | `kubectl argo rollouts get rollout frontend -w` during a bad revision |
 | Observability | Prometheus scrapes `/metrics`; rules evaluate; dashboard renders | `up{job=…}` and `ALERTS{}` in Prometheus |
 | Backup / DR | Snapshot creates and restores; RPO 24h / RTO 4h | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
 | FinOps | Budget alert delivers | `aws budgets describe-budget` + one SNS test publish |
 | Branch protection | Checks are *required*, not advisory | Repo settings (API returned 403) |
+The canary was run on Minikube on 2026-12-01 and completed all ten steps. The three analysis steps each passed on real data (0.6 req/s, 0% 5xx), and both queries are written to fail if Prometheus returns nothing.
 
 Also unverified locally: `actionlint` and `ansible-playbook --syntax-check` (release assets are
 blocked from this sandbox); both run in CI and pass. Trivy and Sonar were never run locally.

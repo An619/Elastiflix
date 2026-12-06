@@ -189,10 +189,14 @@ This is the honest boundary of the work. Six rows were exercised on a live Minik
 | Autoscaling | **Partially verified 2026-12-06** — both HPAs read live CPU (`2%/70%`, `1%/70%`) after enabling metrics-server; scale-up under load and the PDB's effect are still unproven | Load loop, watch `kubectl get hpa,pdb` |
 | Progressive delivery | **Ran on a live cluster 2026-12-01**: full 10→25→50→100 canary, three AnalysisRuns all Successful with real Prometheus data; abort-on-failure still unproven | `kubectl argo rollouts get rollout frontend -w` during a bad revision |
 | Observability | **Verified 2026-12-06** — 13/16 scrape targets healthy (both backend pods scraped on :17700); `count(ALERTS)` returns 12 series so rules are evaluating; the 3 down targets are `kube-scheduler`, `kube-controller-manager` and `kube-etcd`, which bind to 127.0.0.1 on Minikube and are unreachable by design; dashboard rendering still unproven | `up{job=…}` and `ALERTS{}` in Prometheus |
-| Backup / DR | Snapshot creates and restores; RPO 24h / RTO 4h | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
+| Backup / DR | **Unverified, and not verifiable locally** — the snapshot script creates only an S3 repository (`type: s3` hardcoded), and `path.repo` is unset on the local StatefulSet, so no filesystem repository can even be registered; proven on a live cluster 2026-12-06 | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
 | FinOps | Budget alert delivers | `aws budgets describe-budget` + one SNS test publish |
 | Branch protection | Checks are *required*, not advisory | Repo settings (API returned 403) |
 The canary was run on Minikube on 2026-12-01 and completed all ten steps. The three analysis steps each passed on real data (0.6 req/s, 0% 5xx), and both queries are written to fail if Prometheus returns nothing.
+Backup/DR is a design gap rather than an untested feature. `scripts/elasticsearch-snapshot.sh`
+registers `{"type":"s3"}` unconditionally, and the Elasticsearch StatefulSet sets no `path.repo`, so
+registering a filesystem repository fails with "this setting is empty". The same limitation means a
+local snapshot cannot be taken at all, so RPO and RTO remain unproven.
 Enabling metrics-server was a defect, not a prerequisite: `bootstrap.sh` never enabled it, so both
 HPAs reported `cpu: <unknown>` and could never scale. Fixed in #61. NetworkPolicy enforcement
 depends on `--cni=calico`, which `bootstrap.sh` already passes; the default CNI accepts these

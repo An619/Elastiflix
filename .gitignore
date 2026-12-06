@@ -5,7 +5,6 @@ data-loader/movies/tmp/
 elk/data/movies.ndjson
 # Terraform
 terraform/.terraform/
-terraform/.terraform.lock.hcl
 
 # Operator-specific values (budget amounts, notification addresses, backend
 # bucket names). Examples are committed; real values are not.

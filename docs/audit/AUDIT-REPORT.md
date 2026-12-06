@@ -177,22 +177,26 @@ design (main-only).
 
 ## 7. What remains unverified
 
-This is the honest boundary of the work. None of the following has been executed, because no
-cluster was provisioned and no AWS resources were created.
+This is the honest boundary of the work. Six rows were exercised on a live Minikube cluster on
+2026-12-01 and 2026-12-02; the rest were not, because no AWS resources were created.
 
 | Area | Unverified claim | Safe operator check |
 | --- | --- | --- |
-| Pod Security | `restricted` actually rejects a privileged pod | `kubectl run` a privileged pod in `elastiflix` → expect rejection |
-| RBAC | Service accounts cannot exceed their role | `kubectl auth can-i --list --as=system:serviceaccount:…` |
-| NetworkPolicy | Default-deny enforced in both directions | `kubectl exec` backend→ES and unrelated-ns→backend → expect timeout |
-| Read-only root FS | Containers survive without a writable root | `touch /usr/…` → expect `EROFS` |
-| Autoscaling | HPA scales 2→6 at 70% CPU; PDB keeps `minAvailable: 1` | Load loop, watch `kubectl get hpa,pdb` |
+| Pod Security | **Verified 2026-12-02** — a privileged pod is rejected by `restricted:latest`, naming privileged, allowPrivilegeEscalation, capabilities, runAsNonRoot and seccompProfile | `kubectl run` a privileged pod in `elastiflix` → expect rejection |
+| RBAC | **Verified 2026-12-02** — the `frontend` ServiceAccount holds only self-review verbs plus read-only access to public API endpoints; no secrets, pods or configmaps | `kubectl auth can-i --list --as=system:serviceaccount:…` |
+| NetworkPolicy | **Verified 2026-12-02** — calico-node Running; backend→kibana:5601 times out while backend→elasticsearch:9200 succeeds, so the policy is enforced rather than ignored | `kubectl exec` backend→ES and unrelated-ns→backend → expect timeout |
+| Read-only root FS | **Verified 2026-12-02** — `touch /etc/rotest` returns `Read-only file system` | `touch /usr/…` → expect `EROFS` |
+| Autoscaling | **Partially verified 2026-12-02** — both HPAs read live CPU (`2%/70%`, `1%/70%`) after enabling metrics-server; scale-up under load and the PDB's effect are still unproven | Load loop, watch `kubectl get hpa,pdb` |
 | Progressive delivery | **Ran on a live cluster 2026-12-01**: full 10→25→50→100 canary, three AnalysisRuns all Successful with real Prometheus data; abort-on-failure still unproven | `kubectl argo rollouts get rollout frontend -w` during a bad revision |
 | Observability | Prometheus scrapes `/metrics`; rules evaluate; dashboard renders | `up{job=…}` and `ALERTS{}` in Prometheus |
 | Backup / DR | Snapshot creates and restores; RPO 24h / RTO 4h | `scripts/elasticsearch-snapshot.sh`, then restore to a scratch index |
 | FinOps | Budget alert delivers | `aws budgets describe-budget` + one SNS test publish |
 | Branch protection | Checks are *required*, not advisory | Repo settings (API returned 403) |
 The canary was run on Minikube on 2026-12-01 and completed all ten steps. The three analysis steps each passed on real data (0.6 req/s, 0% 5xx), and both queries are written to fail if Prometheus returns nothing.
+Enabling metrics-server was a defect, not a prerequisite: `bootstrap.sh` never enabled it, so both
+HPAs reported `cpu: <unknown>` and could never scale. Fixed in #61. NetworkPolicy enforcement
+depends on `--cni=calico`, which `bootstrap.sh` already passes; the default CNI accepts these
+policies and silently ignores them.
 
 Also unverified locally: `actionlint` and `ansible-playbook --syntax-check` (release assets are
 blocked from this sandbox); both run in CI and pass. Trivy and Sonar were never run locally.

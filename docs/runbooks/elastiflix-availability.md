@@ -87,7 +87,21 @@ Budget** dashboard. Treat "no notification" as "nobody was paged", not as
 ## Known limitations of this SLO
 
 - 99.5 % over 7 days is a **proposal for a demo deployment**, not an approved
-  SLA, and it has never been measured.
+  SLA. It was first measured on 2026-12-07: **97.59 %** over 335 requests, with
+  8 errors across `/api/hybrid/search` and `/api/rerank/search`. That is a real
+  miss, but see the volume caveat below before reading anything into it.
+- The measured volume is ~335 requests per 7 days. At that volume the 0.5 %
+  budget is **1.68 errors**, so a handful of failed searches moves the ratio by
+  percent. The ratio is arithmetically correct and statistically fragile. The
+  `> 100` request guard in `ElastiflixSLOObjectiveMiss` is what stops the alert
+  firing on an empty window; it is not a claim that 100 requests is enough
+  traffic for the objective to be meaningful. Treat a miss at this volume as a
+  signal to investigate, not as a breach.
+- On Minikube, `etcdMembersDown`, `etcdInsufficientMembers`, `KubeSchedulerDown`,
+  `KubeControllerManagerDown` and the matching `TargetDown` alerts fire
+  permanently: the local control plane does not expose those scrape endpoints.
+  Seven of the twelve alerts in `/api/v1/alerts` are this noise. Filter by
+  `slo="availability"` or `namespace="elastiflix"` before triaging.
 - 4xx responses count as successes for this objective. A regression that turns
   valid requests into 400s would not burn budget.
 - `/healthz` is excluded; Prometheus' `/metrics` scrapes are excluded in the

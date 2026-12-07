@@ -40,7 +40,7 @@ spec:
           address: http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090
           query: |
             (
-              sum(rate(elastiflix_http_responses_total{status_class="5xx"}[5m]))
-              /
-              clamp_min(sum(rate(elastiflix_http_responses_total[5m])), 0.001)
-            ) or vector(1)
+              sum(rate(elastiflix_http_responses_total{status_class="5xx"}[5m])) or vector(0)
+            )
+            /
+            clamp_min(sum(rate(elastiflix_http_responses_total[5m])), 0.001)

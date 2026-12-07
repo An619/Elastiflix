@@ -41,7 +41,7 @@ spec:
           # `image@sha256:...` is tracked in
           # docs/security/phase-2-kubernetes-hardening.md because it needs
           # registry access this repository's CI does not grant.
-          image: an619/elastiflix-backend:30703b0142e155085ba428b208d97fe54c089562
+          image: an619/elastiflix-backend:248291491d5d75aa2a7f64eb6bd70714662534e0@sha256:e366197f55d0a6bc2adf144105b295be2473d2a4291071f6e5a3fe652c510a6f
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 17700

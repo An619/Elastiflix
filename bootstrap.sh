@@ -107,12 +107,22 @@ kubectl create secret generic backend-secret -n elastiflix \
 echo "🔄 8. Deploying Argo CD project and Applications (GitOps)..."
 kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f kubernetes/namespaces/namespaces.yaml
+# Both AppProjects, not just the elastiflix one: the `monitoring` Application
+# targets project monitoring-stack, and Argo CD rejects an Application whose
+# project does not exist. Creating only argocd-project.yaml leaves the
+# monitoring stack un-synced with an InvalidSpecError.
 kubectl apply -f kubernetes/argocd-project.yaml
+kubectl apply -f kubernetes/argocd-project-monitoring.yaml
 kubectl apply -f kubernetes/argocd-namespaces.yaml
 kubectl apply -f kubernetes/argocd-app.yaml
 kubectl apply -f kubernetes/argocd-infra.yaml
 kubectl apply -f kubernetes/argocd-elk.yaml
 kubectl apply -f kubernetes/argocd-monitoring.yaml
+# kubernetes/monitoring/ (ServiceMonitor, PrometheusRules, Grafana dashboards)
+# is not part of the monitoring chart and was applied by nothing, so the SLO
+# rules and the backend scrape target only existed on clusters where someone
+# had created them by hand. This Application syncs them from Git.
+kubectl apply -f kubernetes/argocd-monitoring-objects.yaml
 kubectl apply -f kubernetes/argocd-ingress.yaml
 kubectl apply -f kubernetes/monitoring-ingress.yaml
 

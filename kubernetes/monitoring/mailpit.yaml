@@ -80,9 +80,14 @@ spec:
             requests:
               memory: 32Mi
               cpu: 10m
+              # Mailpit writes its SQLite database to /data. The emptyDir below
+              # caps that volume, but a container-level ephemeral-storage limit
+              # is what stops the pod itself from filling the node disk.
+              ephemeral-storage: 64Mi
             limits:
               memory: 128Mi
               cpu: 100m
+              ephemeral-storage: 512Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

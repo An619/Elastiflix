@@ -18,9 +18,18 @@
 #   read -rs ALERTMANAGER_SMTP_PASSWORD && export ALERTMANAGER_SMTP_PASSWORD
 #   ./scripts/alertmanager-smtp.sh
 #
+# Optional:
+#   ALERTMANAGER_SMTP_REQUIRE_TLS=false   for a plain-text relay
+#
 # For Gmail, the password is an App Password (16 characters, no spaces), not
 # the account password. It requires 2-Step Verification first. Any SMTP relay
 # that accepts STARTTLS on 587 works the same way.
+#
+# The local Mailpit inbox in kubernetes/monitoring/mailpit.yaml speaks plain
+# SMTP on 1025 with no STARTTLS, so it needs:
+#   ALERTMANAGER_SMTP_REQUIRE_TLS=false
+# Leave the default true for any real relay; Gmail, SendGrid and SES all
+# require TLS and will refuse an unencrypted session.
 #
 # The script is idempotent: re-running updates both Secrets in place. It does
 # not print the password, and it does not write it to disk.
@@ -63,8 +72,16 @@ if [[ -n "${ALERTMANAGER_SMTP_PASSWORD:-}" ]]; then
     --from-literal=smtp-password="${ALERTMANAGER_SMTP_PASSWORD}" \
     --dry-run=client -o yaml | kubectl apply -f -
 else
-  echo "⏭️  No SMTP password given; skipping Secret/${NS}/alertmanager-smtp"
-  echo "   (unauthenticated relay - Mailpit, or an open internal SMTP server)"
+  # kubernetes/argocd-monitoring.yaml mounts this Secret unconditionally via
+  # alertmanagerSpec.secrets. A StatefulSet whose named Secret does not exist
+  # never schedules - the pod sits in ContainerCreating forever, which looks
+  # like an image problem rather than a missing volume. So an unauthenticated
+  # relay still gets the Secret, just with an empty value. Alertmanager never
+  # reads the file because the generated config has no smtp_auth_password_file.
+  echo "🔐 Writing Secret/${NS}/alertmanager-smtp (empty - relay takes no auth)"
+  kubectl create secret generic alertmanager-smtp -n "$NS" \
+    --from-literal=smtp-password="" \
+    --dry-run=client -o yaml | kubectl apply -f -
 fi
 
 # The routing tree. Two facts drive it:
@@ -87,7 +104,7 @@ global:
   resolve_timeout: 5m
   smtp_smarthost: "${ALERTMANAGER_SMTP_HOST}"
   smtp_from: "${ALERTMANAGER_SMTP_FROM}"
-${AUTH_HEADER}  smtp_require_tls: true
+${AUTH_HEADER}  smtp_require_tls: ${ALERTMANAGER_SMTP_REQUIRE_TLS:-true}
 
 route:
   receiver: "null"

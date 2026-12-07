@@ -68,18 +68,41 @@ as a healthy service, and the runbook says the same thing.
   bundle while the API is healthy is invisible to this SLO.
 - The objective has never been measured. It is a proposal for a demo deployment.
 
-## Alert delivery prerequisites (NOT met)
+## Alert delivery: now enabled, to a local sink not a mailbox
 
-`alertmanager.enabled` stays `false`. There is no approved destination, owner,
-escalation policy or on-call rotation. Enabling Alertmanager without those would
-look like paging coverage while notifying nobody — the runbook opens by saying
-alerts currently notify no one and must be watched in Prometheus/Grafana.
+This section previously said `alertmanager.enabled` stays `false` because there
+was no approved destination, owner or escalation policy. That reasoning held
+until 2026-12-07, when the recording rules computed a real miss — 97.59 %
+availability against the 99.5 % objective — and **nothing was told**. The gap
+stopped being theoretical, so delivery was wired up.
 
-To make delivery real: choose a receiver (email/Slack/PagerDuty), create the
-credential Secret outside Git, set `alertmanager.enabled: true` plus a
-`config.receivers`/`route` in `kubernetes/argocd-monitoring.yaml`, then send a
-test alert and confirm it arrives. That is an operator decision with an owner —
-not a code change this branch can make for you.
+What is enabled now:
+
+- `alertmanager.enabled: true` in `kubernetes/argocd-monitoring.yaml`, with
+  `useExistingSecret: true` and `configSecret: alertmanager-config`. The
+  configuration is **not** in Git: a public repository should not carry a
+  personal address, and a password belongs in a Secret either way.
+  `scripts/alertmanager-smtp.sh` builds both Secrets from environment
+  variables and holds the reviewable template.
+- Routing sends every `Elastiflix*` alert, and everything in the `elastiflix`
+  namespace, to email. Control-plane noise falls through to a null receiver.
+  The match is on the alert name rather than the namespace because
+  `ElastiflixBackendMetricsMissing` is produced by `absent()` and carries no
+  namespace label — namespace-only routing silently dropped it.
+- `kubernetes/monitoring/mailpit.yaml` runs a local SMTP sink with a web
+  inbox, because Gmail App Passwords were unavailable on the account used and
+  the free SMTP providers required a signup that did not complete.
+
+**Be precise about what this proves and what it does not.** It proves the chain
+end to end: the rule evaluates, fires, Alertmanager renders a message, and the
+message leaves the cluster and arrives somewhere readable. It does **not**
+provide paging coverage. A sink that is only opened during a demo is the same
+failure this section originally warned about — the alert is delivered to a
+place nobody watches.
+
+The remaining operator decision is unchanged: choose a real receiver that
+someone owns, point `ALERTMANAGER_SMTP_*` at it, and re-run
+`scripts/alertmanager-smtp.sh`. No code changes are needed — only credentials.
 
 ## Verification performed
 

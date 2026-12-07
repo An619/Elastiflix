@@ -30,8 +30,7 @@ set -euo pipefail
 NS="${ALERTMANAGER_NAMESPACE:-monitoring}"
 
 for var in ALERTMANAGER_SMTP_HOST ALERTMANAGER_SMTP_FROM \
-           ALERTMANAGER_SMTP_USERNAME ALERTMANAGER_SMTP_TO \
-           ALERTMANAGER_SMTP_PASSWORD; do
+           ALERTMANAGER_SMTP_TO; do
   if [[ -z "${!var:-}" ]]; then
     echo "error: ${var} is not set" >&2
     echo "       see the usage block at the top of this script" >&2
@@ -39,10 +38,34 @@ for var in ALERTMANAGER_SMTP_HOST ALERTMANAGER_SMTP_FROM \
   fi
 done
 
-echo "🔐 Writing Secret/${NS}/alertmanager-smtp"
-kubectl create secret generic alertmanager-smtp -n "$NS" \
-  --from-literal=smtp-password="${ALERTMANAGER_SMTP_PASSWORD}" \
-  --dry-run=client -o yaml | kubectl apply -f -
+# A relay that needs no authentication - a local Mailpit, or any SMTP server
+# that accepts unauthenticated mail from inside the cluster - has no password
+# to supply. Requiring one would make the no-signup path impossible, so the
+# password is only demanded when a username was given.
+AUTH_HEADER=""
+if [[ -n "${ALERTMANAGER_SMTP_PASSWORD:-}" ]]; then
+  # printf, not a literal \n: inside a quoted heredoc a backslash-n stays a
+  # backslash and n, which produces a broken YAML line rather than a new one.
+  AUTH_HEADER=$(printf '  smtp_auth_username: "%s"\n  smtp_auth_password_file: /etc/alertmanager/secrets/alertmanager-smtp/smtp-password\n' \
+    "${ALERTMANAGER_SMTP_USERNAME}")
+  # Command substitution strips every trailing newline, so the separator has to
+  # be appended afterwards or the next heredoc line joins this one.
+  AUTH_HEADER="${AUTH_HEADER}"$'\n'
+elif [[ -n "${ALERTMANAGER_SMTP_USERNAME:-}" ]]; then
+  echo "error: ALERTMANAGER_SMTP_USERNAME is set but ALERTMANAGER_SMTP_PASSWORD is empty" >&2
+  echo "       a username without a password is always a mistake, not a choice" >&2
+  exit 1
+fi
+
+if [[ -n "${ALERTMANAGER_SMTP_PASSWORD:-}" ]]; then
+  echo "🔐 Writing Secret/${NS}/alertmanager-smtp"
+  kubectl create secret generic alertmanager-smtp -n "$NS" \
+    --from-literal=smtp-password="${ALERTMANAGER_SMTP_PASSWORD}" \
+    --dry-run=client -o yaml | kubectl apply -f -
+else
+  echo "⏭️  No SMTP password given; skipping Secret/${NS}/alertmanager-smtp"
+  echo "   (unauthenticated relay - Mailpit, or an open internal SMTP server)"
+fi
 
 # The routing tree. Two facts drive it:
 #
@@ -64,9 +87,7 @@ global:
   resolve_timeout: 5m
   smtp_smarthost: "${ALERTMANAGER_SMTP_HOST}"
   smtp_from: "${ALERTMANAGER_SMTP_FROM}"
-  smtp_auth_username: "${ALERTMANAGER_SMTP_USERNAME}"
-  smtp_auth_password_file: /etc/alertmanager/secrets/alertmanager-smtp/smtp-password
-  smtp_require_tls: true
+${AUTH_HEADER}  smtp_require_tls: true
 
 route:
   receiver: "null"

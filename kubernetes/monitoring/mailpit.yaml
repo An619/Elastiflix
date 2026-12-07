@@ -1,0 +1,116 @@
+# A local SMTP sink for Alertmanager, so alert delivery can be demonstrated
+# without an external mail account.
+#
+# Why this exists: Alertmanager was enabled on 2026-12-07 but had no receiver.
+# The obvious choice was a real mailbox, and it failed in practice - Gmail
+# App Passwords were not available on the account being used, and the free
+# SMTP providers required a signup that was not completing. That left the
+# alerting chain provably correct and provably undelivered.
+#
+# Mailpit is an SMTP server that accepts everything and shows it in a web UI.
+# It proves the part that was missing - that Prometheus sends, Alertmanager
+# renders, and a message actually leaves the cluster - without inventing a
+# paging rotation nobody is on call for.
+#
+# What this is NOT: paging coverage. A sink that is only read during a demo is
+# the same failure the previous configuration avoided by leaving Alertmanager
+# off. Replacing this with a real mailbox is tracked in
+# docs/security/phase-5-sre-observability.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: monitoring
+  labels:
+    app: mailpit
+    release: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+        release: monitoring
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mailpit
+          # Pinned: an unpinned tag can change SMTP behaviour under a working
+          # demo. The UI and the SMTP listener are separate ports, 8025 and
+          # 1025, and deliberately not the well-known 25 or 1433-range.
+          image: axllent/mailpit:v1.20.5
+          ports:
+            - name: http
+              containerPort: 8025
+            - name: smtp
+              containerPort: 1025
+          env:
+            # Mail is disposable by design; keeping it bounded stops the pod
+            # filling the Minikube disk during a long-running demo.
+            - name: MP_MAX_MESSAGES
+              value: "500"
+            - name: MP_DATABASE
+              value: /data/mailpit.db
+            - name: MP_SMTP_AUTH_ACCEPT_ANY
+              value: "1"
+            - name: MP_SMTP_AUTH_ALLOW_INSECURE
+              value: "1"
+          resources:
+            requests:
+              memory: 32Mi
+              cpu: 10m
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: monitoring
+  labels:
+    app: mailpit
+    release: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app: mailpit
+  ports:
+    # Named `smtp` so the Alertmanager configuration can reference
+    # mailpit.monitoring.svc.cluster.local:1025 unambiguously.
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http

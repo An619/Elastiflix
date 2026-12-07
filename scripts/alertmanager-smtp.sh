@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Create the two Secrets Alertmanager needs, and nothing else.
+#
+#   alertmanager-config  - alertmanager.yaml, the routing and receiver tree
+#   alertmanager-smtp    - the SMTP password, mounted as a file
+#
+# kubernetes/argocd-monitoring.yaml sets `useExistingSecret: true` and
+# `configSecret: alertmanager-config`, so the kube-prometheus-stack chart
+# creates neither of these. Alertmanager will not start without them. That is
+# deliberate: the SMTP host, sender, recipient and password are personal or
+# secret, and this repository is public.
+#
+# Usage:
+#   export ALERTMANAGER_SMTP_HOST=smtp.gmail.com:587
+#   export ALERTMANAGER_SMTP_FROM=you@gmail.com
+#   export ALERTMANAGER_SMTP_USERNAME=you@gmail.com
+#   export ALERTMANAGER_SMTP_TO=you@gmail.com
+#   read -rs ALERTMANAGER_SMTP_PASSWORD && export ALERTMANAGER_SMTP_PASSWORD
+#   ./scripts/alertmanager-smtp.sh
+#
+# For Gmail, the password is an App Password (16 characters, no spaces), not
+# the account password. It requires 2-Step Verification first. Any SMTP relay
+# that accepts STARTTLS on 587 works the same way.
+#
+# The script is idempotent: re-running updates both Secrets in place. It does
+# not print the password, and it does not write it to disk.
+
+set -euo pipefail
+
+NS="${ALERTMANAGER_NAMESPACE:-monitoring}"
+
+for var in ALERTMANAGER_SMTP_HOST ALERTMANAGER_SMTP_FROM \
+           ALERTMANAGER_SMTP_USERNAME ALERTMANAGER_SMTP_TO \
+           ALERTMANAGER_SMTP_PASSWORD; do
+  if [[ -z "${!var:-}" ]]; then
+    echo "error: ${var} is not set" >&2
+    echo "       see the usage block at the top of this script" >&2
+    exit 1
+  fi
+done
+
+echo "🔐 Writing Secret/${NS}/alertmanager-smtp"
+kubectl create secret generic alertmanager-smtp -n "$NS" \
+  --from-literal=smtp-password="${ALERTMANAGER_SMTP_PASSWORD}" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# The routing tree. Two facts drive it:
+#
+#   1. Every alert this repository defines starts with `Elastiflix`. That is a
+#      more reliable selector than the namespace, because
+#      ElastiflixBackendMetricsMissing is produced by absent() and carries no
+#      namespace label at all. Routing on namespace alone silently drops it.
+#   2. On Minikube, etcd, scheduler and controller-manager are not exposed to
+#      Prometheus, so their alerts fire permanently. Seven of the twelve alerts
+#      in a healthy local cluster are that noise. They fall through to a null
+#      receiver rather than into a mailbox that would then be ignored.
+#
+# The four inhibit_rules and the templates path are the kube-prometheus-stack
+# defaults. They are reproduced here because this Secret replaces the chart's
+# own configuration entirely; omitting them would re-enable info-level noise
+# and break the InfoInhibitor chain.
+read -r -d '' AM_CONFIG <<EOF || true
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "${ALERTMANAGER_SMTP_HOST}"
+  smtp_from: "${ALERTMANAGER_SMTP_FROM}"
+  smtp_auth_username: "${ALERTMANAGER_SMTP_USERNAME}"
+  smtp_auth_password_file: /etc/alertmanager/secrets/alertmanager-smtp/smtp-password
+  smtp_require_tls: true
+
+route:
+  receiver: "null"
+  group_by: ["alertname", "namespace"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: email
+      matchers:
+        - alertname =~ "Elastiflix.+"
+    - receiver: email
+      matchers:
+        - namespace = "elastiflix"
+    - receiver: "null"
+      matchers:
+        - alertname = "Watchdog"
+
+receivers:
+  - name: "null"
+  - name: email
+    email_configs:
+      - to: "${ALERTMANAGER_SMTP_TO}"
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers: ["severity = critical"]
+    target_matchers: ["severity =~ warning|info"]
+    equal: ["namespace", "alertname"]
+  - source_matchers: ["severity = warning"]
+    target_matchers: ["severity = info"]
+    equal: ["namespace", "alertname"]
+  - source_matchers: ["alertname = InfoInhibitor"]
+    target_matchers: ["severity = info"]
+    equal: ["namespace"]
+  - target_matchers: ["alertname = InfoInhibitor"]
+
+templates:
+  - "/etc/alertmanager/config/*.tmpl"
+EOF
+
+echo "📝 Writing Secret/${NS}/alertmanager-config"
+kubectl create secret generic alertmanager-config -n "$NS" \
+  --from-literal=alertmanager.yaml="${AM_CONFIG}" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+echo ""
+echo "✅ Both Secrets are in place."
+echo "   Password was not echoed and was not stored on disk."
+echo ""
+echo "   Next: restart Alertmanager so it loads the new configuration."
+echo "     kubectl -n ${NS} rollout restart statefulset/alertmanager-monitoring-kube-prometheus-alertmanager"
+echo ""
+echo "   Then confirm it accepted the config:"
+echo "     kubectl -n ${NS} get pod -l app.kubernetes.io/name=alertmanager"
+echo "     kubectl -n ${NS} logs -l app.kubernetes.io/name=alertmanager --tail=20"

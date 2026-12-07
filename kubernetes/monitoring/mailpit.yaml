@@ -24,6 +24,15 @@ metadata:
   labels:
     app: mailpit
     release: monitoring
+  annotations:
+    # Two of the four exceptions below match decisions already taken for every
+    # other upstream image in this repository (see
+    # docs/security/phase-2-kubernetes-hardening.md). The other two are
+    # specific to this image and say so.
+    checkov.io/skip1: CKV_K8S_43=upstream image pinned to a reviewed release tag; digest pinning needs registry access from CI
+    checkov.io/skip2: CKV_K8S_15=static reviewed release tag; floating tags are not used
+    checkov.io/skip3: CKV_K8S_40=image owns /data as uid 1000; a higher uid needs an init container to chown the volume
+    checkov.io/skip4: CKV_K8S_22=read-only root is not verifiable - the SQLite database lives on the mounted volume but other writable paths were not enumerated
 spec:
   replicas: 1
   selector:
@@ -35,6 +44,10 @@ spec:
         app: mailpit
         release: monitoring
     spec:
+      # No Kubernetes API access is needed: Mailpit only receives SMTP and
+      # serves a web inbox, so a mounted service-account token is a credential
+      # with no consumer.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -69,6 +82,7 @@ spec:
               cpu: 10m
             limits:
               memory: 128Mi
+              cpu: 100m
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

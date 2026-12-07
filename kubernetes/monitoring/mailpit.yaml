@@ -1,0 +1,135 @@
+# A local SMTP sink for Alertmanager, so alert delivery can be demonstrated
+# without an external mail account.
+#
+# Why this exists: Alertmanager was enabled on 2026-12-07 but had no receiver.
+# The obvious choice was a real mailbox, and it failed in practice - Gmail
+# App Passwords were not available on the account being used, and the free
+# SMTP providers required a signup that was not completing. That left the
+# alerting chain provably correct and provably undelivered.
+#
+# Mailpit is an SMTP server that accepts everything and shows it in a web UI.
+# It proves the part that was missing - that Prometheus sends, Alertmanager
+# renders, and a message actually leaves the cluster - without inventing a
+# paging rotation nobody is on call for.
+#
+# What this is NOT: paging coverage. A sink that is only read during a demo is
+# the same failure the previous configuration avoided by leaving Alertmanager
+# off. Replacing this with a real mailbox is tracked in
+# docs/security/phase-5-sre-observability.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: monitoring
+  labels:
+    app: mailpit
+    release: monitoring
+  annotations:
+    # Two of the four exceptions below match decisions already taken for every
+    # other upstream image in this repository (see
+    # docs/security/phase-2-kubernetes-hardening.md). The other two are
+    # specific to this image and say so.
+    checkov.io/skip1: CKV_K8S_43=upstream image pinned to a reviewed release tag; digest pinning needs registry access from CI
+    checkov.io/skip2: CKV_K8S_15=static reviewed release tag; floating tags are not used
+    checkov.io/skip3: CKV_K8S_40=image owns /data as uid 1000; a higher uid needs an init container to chown the volume
+    checkov.io/skip4: CKV_K8S_22=read-only root is not verifiable - the SQLite database lives on the mounted volume but other writable paths were not enumerated
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+        release: monitoring
+    spec:
+      # No Kubernetes API access is needed: Mailpit only receives SMTP and
+      # serves a web inbox, so a mounted service-account token is a credential
+      # with no consumer.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mailpit
+          # Pinned: an unpinned tag can change SMTP behaviour under a working
+          # demo. The UI and the SMTP listener are separate ports, 8025 and
+          # 1025, and deliberately not the well-known 25 or 1433-range.
+          image: axllent/mailpit:v1.20.5
+          ports:
+            - name: http
+              containerPort: 8025
+            - name: smtp
+              containerPort: 1025
+          env:
+            # Mail is disposable by design; keeping it bounded stops the pod
+            # filling the Minikube disk during a long-running demo.
+            - name: MP_MAX_MESSAGES
+              value: "500"
+            - name: MP_DATABASE
+              value: /data/mailpit.db
+            - name: MP_SMTP_AUTH_ACCEPT_ANY
+              value: "1"
+            - name: MP_SMTP_AUTH_ALLOW_INSECURE
+              value: "1"
+          resources:
+            requests:
+              memory: 32Mi
+              cpu: 10m
+              # Mailpit writes its SQLite database to /data. The emptyDir below
+              # caps that volume, but a container-level ephemeral-storage limit
+              # is what stops the pod itself from filling the node disk.
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 128Mi
+              cpu: 100m
+              ephemeral-storage: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: monitoring
+  labels:
+    app: mailpit
+    release: monitoring
+spec:
+  type: ClusterIP
+  selector:
+    app: mailpit
+  ports:
+    # Named `smtp` so the Alertmanager configuration can reference
+    # mailpit.monitoring.svc.cluster.local:1025 unambiguously.
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http

@@ -17,12 +17,39 @@ spec:
       skipCrds: true
       values: |
         alertmanager:
-          # No approved notification destination, owner, or escalation policy
-          # exists yet, so alerts are visible in Prometheus/Grafana only.
-          # Enabling Alertmanager without that is worse than leaving it off:
-          # it looks like paging coverage that nobody receives. See
+          # Alertmanager was off because there was no destination anyone
+          # monitored. On 2026-12-07 the SLO rules detected a real miss
+          # (97.59% against a 99.5% objective) and nothing was told, which is
+          # the failure this enables against. Email is the receiver because it
+          # is a mailbox that is actually read. See
           # docs/security/phase-5-sre-observability.md.
-          enabled: false
+          #
+          # The configuration itself - SMTP host, sender, recipient and
+          # password - is NOT in this file. A public repository should not
+          # carry a personal address, and a password belongs in a Secret
+          # regardless. scripts/alertmanager-smtp.sh builds the Secret from
+          # environment variables and holds the reviewable config template.
+          # Run it before syncing this Application: with useExistingSecret the
+          # chart creates no configuration of its own, so Alertmanager will not
+          # start until the Secret exists.
+          #
+          # Routing is worth knowing even though it lives in the Secret:
+          # everything named `Elastiflix*`, plus anything in the elastiflix
+          # namespace, goes to email. The rest - etcd, scheduler, controller
+          # manager and the matching TargetDown - falls through to a null
+          # receiver. Those fire permanently on Minikube and would bury the
+          # signal. Routing on the alert name rather than the namespace is
+          # deliberate: ElastiflixBackendMetricsMissing comes from absent() and
+          # has no namespace label.
+          enabled: true
+          alertmanagerSpec:
+            useExistingSecret: true
+            configSecret: alertmanager-config
+            # Mounted at /etc/alertmanager/secrets/alertmanager-smtp/ so the
+            # config can read the SMTP password from a file instead of holding
+            # it inline.
+            secrets:
+              - alertmanager-smtp
         prometheus:
           prometheusSpec:
             # These selectors decide which PrometheusRules and ServiceMonitors

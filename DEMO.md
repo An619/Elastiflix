@@ -19,7 +19,26 @@ Have these tabs open and logged in:
 | GitHub repo + Actions | https://github.com/An619/Elastiflix/actions | — |
 | SonarCloud | https://sonarcloud.io/summary/new_code?id=An619_Elastiflix | — |
 
+
 Sanity checks: `curl -s localhost:17700/healthz` → `OK` · `curl -s localhost:9200/_cluster/health?pretty` → status `yellow` (correct for single-node).
+### 0b. Minikube alternative
+
+Every Service in this repo is ClusterIP, so forward each one in its own terminal:
+
+```bash
+kubectl -n elastiflix    port-forward svc/frontend 8080:80
+kubectl -n elastic-stack port-forward svc/kibana 5601:5601
+kubectl -n monitoring    port-forward svc/monitoring-grafana 3000:80
+kubectl -n monitoring    port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+```
+
+| Tab | URL |
+|---|---|
+| Elastiflix app | http://localhost:8080 |
+| Kibana | http://localhost:5601 |
+| Grafana | http://localhost:3000 |
+| Prometheus | http://localhost:9090 |
+
 
 ---
 

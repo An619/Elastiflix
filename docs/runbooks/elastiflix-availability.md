@@ -7,12 +7,19 @@ Applies to `ElastiflixSLOFastBurn`, `ElastiflixSLOSlowBurn`,
 
 ## Read this first
 
-**Alerts do not notify anyone yet.** `alertmanager.enabled` is `false` in
-`kubernetes/argocd-monitoring.yaml` because there is no approved destination,
-owner, or escalation policy. Until that exists these alerts are visible only on
-the Prometheus **Alerts** page and the Grafana **Elastiflix SLO and Error
-Budget** dashboard. Treat "no notification" as "nobody was paged", not as
-"nothing happened".
+**Alerts are delivered to a local inbox, not to a person.** `alertmanager.enabled`
+is `true` and delivery was verified end to end on 2026-12-07: both
+`ElastiflixSLOObjectiveMiss` and a test alert arrived at the Mailpit sink in
+`kubernetes/monitoring/mailpit.yaml`, readable with
+`kubectl -n monitoring port-forward svc/mailpit 8025:8025`.
+
+Be precise about what that proves. The chain - rule evaluates, fires,
+Alertmanager renders a message, the message is delivered - is confirmed. The
+receiver is a sink nobody is on call for, so **"delivered" still is not
+"someone was told"**. Read this runbook when you look at Prometheus yourself.
+
+Replace the sink with a mailbox someone owns by setting `ALERTMANAGER_SMTP_*`
+and re-running `scripts/alertmanager-smtp.sh`; no code change is needed.
 
 ## Step 1 — establish whether the signal is real
 

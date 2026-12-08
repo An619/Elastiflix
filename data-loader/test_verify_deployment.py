@@ -25,6 +25,15 @@ SCRIPT = ROOT / "scripts" / "verify-deployment.sh"
 
 # A stub kubectl. FAKE_MODE selects healthy vs broken behaviour. Each branch
 # mirrors one command the verifier issues.
+# Stands in for `curl` so section 6's reachability check is deterministic.
+#   FAKE_INGRESS_CODE=000  -> nothing listening (the Windows NodePort case)
+#   FAKE_INGRESS_CODE=404  -> reached the controller, no matching rule
+CURL_STUB = r"""#!/usr/bin/env bash
+code="${FAKE_INGRESS_CODE:-200}"
+printf '%s' "$code"
+exit 0
+"""
+
 KUBECTL_STUB = r"""#!/usr/bin/env bash
 mode="${FAKE_MODE:-healthy}"
 args="$*"
@@ -79,6 +88,13 @@ fi
 [[ "$args" == *"127.0.0.1:8080/"* ]] && { echo "<!DOCTYPE html><html><body><div></div></body></html>"; exit 0; }
 
 [[ "$args" == *"get ingress app-ingress"* ]] && { echo "192.168.49.2"; exit 0; }
+
+# The controller's service type decides whether `minikube tunnel` can forward
+# it at all: the addon installs a NodePort service, and the tunnel only
+# forwards LoadBalancer services. Section 6 reads this to explain itself.
+if [[ "$args" == *"get svc ingress-nginx-controller"* ]]; then
+  echo "${FAKE_INGRESS_SVC_TYPE:-LoadBalancer}"; exit 0
+fi
 
 if [[ "$args" == *"get --raw"*"up%7Bjob"* ]]; then
   if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
@@ -182,9 +198,19 @@ class VerifyDeploymentTests(unittest.TestCase):
         stub = self.tmp / "kubectl"
         stub.write_text(KUBECTL_STUB, encoding="utf-8")
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        # Section 6 makes a real HTTP request, so point it at a stub `curl`
+        # rather than whatever happens to be listening on the build machine.
+        # Without this the suite passes on a laptop that runs an ingress on
+        # port 80 and fails on a clean CI runner - the shape of test that
+        # reports on the environment instead of the code.
+        self.curl = self.tmp / "curl"
+        self.curl.write_text(CURL_STUB, encoding="utf-8")
+        self.curl.chmod(0o755)
+
         self.env = dict(os.environ,
                         PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}",
-                        VERIFY_REPO_ROOT=str(ROOT))
+                        VERIFY_REPO_ROOT=str(ROOT),
+                        INGRESS_URL="http://elastiflix.local:60166/")
 
     def run_script(self, mode, *args):
         env = dict(self.env, FAKE_MODE=mode)
@@ -387,6 +413,51 @@ class VerifyDeploymentTests(unittest.TestCase):
         result = self.run_script("broken")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("series absent", result.stdout)
+
+    # --- section 6 must make a request, not read a field ---------------------
+    #
+    # On Windows with the docker driver, `minikube addons enable ingress`
+    # installs the controller as a NodePort service and `minikube tunnel`
+    # forwards only LoadBalancer services. The result: the ingress reports an
+    # address, DNS resolves, every field this section used to read is correct,
+    # and the browser says "site cannot be reached" because nothing on the
+    # host listens on port 80. Checking a field is not checking a thing.
+
+    def test_unreachable_ingress_fails_even_when_the_address_is_set(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_INGRESS_CODE="000",
+                   FAKE_INGRESS_SVC_TYPE="NodePort")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("elastiflix.local answers on the host", result.stdout)
+        self.assertIn("no answer from", result.stdout)
+        # The address check still passed, which is exactly why the failure was
+        # invisible before: both can be true at once. Split the line rather than
+        # matching "PASS  ingress has an address", because PASS is wrapped in
+        # ANSI colour codes that only appear when stdout is not a terminal.
+        addr = [l for l in result.stdout.splitlines()
+                if "ingress has an address" in l]
+        self.assertTrue(addr, result.stdout)
+        self.assertIn("PASS", addr[0])
+        self.assertIn("192.168.49.2", addr[0])
+        # And it must say what to do about it, not just that something is wrong.
+        self.assertIn("NodePort service", result.stdout)
+        self.assertIn("minikube service ingress-nginx-controller", result.stdout)
+
+    def test_reachable_ingress_passes(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_INGRESS_CODE="200")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        line = [l for l in result.stdout.splitlines()
+                if "answers on the host" in l]
+        self.assertTrue(line, result.stdout)
+        self.assertIn("PASS", line[0])
+        self.assertIn("HTTP 200", line[0])
 
     def test_quick_skips_the_slow_index_checks(self):
         out = self.run_script("healthy", "--quick").stdout

@@ -20,6 +20,13 @@ echo "🚀 1. Starting Minikube..."
 # policy until traffic that should be blocked gets through.
 minikube start --cpus=4 --memory=7500 --disk-size=30g --cni=calico
 minikube addons enable ingress
+# The addon installs the controller as a NodePort service, but `minikube tunnel`
+# forwards only LoadBalancer services. Left as NodePort the tunnel starts and
+# prints "successfully started" while binding nothing on port 80, so the
+# documented http://elastiflix.local is unreachable and the failure looks like
+# a broken app. Switching the type is what makes the documented command true.
+kubectl -n ingress-nginx patch svc ingress-nginx-controller \
+  -p '{"spec":{"type":"LoadBalancer"}}' >/dev/null 2>&1 || true
 # Without metrics-server the HPAs report `cpu: <unknown>` and never scale,
 # which looks like a broken HorizontalPodAutoscaler rather than a missing addon.
 minikube addons enable metrics-server
@@ -151,7 +158,12 @@ kubectl -n elastiflix rollout status rollout/frontend --timeout=300s
 
 echo ""
 echo "✅ Bootstrap complete. Argo CD 3.6.3, Rollouts ${ARGO_ROLLOUTS_VERSION}, Falco ${FALCO_CHART_VERSION}."
+# `was` is the World Wide Web Publishing Service (W3SVC). It holds port 80 on
+# Windows by default, so `minikube tunnel` cannot bind it and fails with a
+# generic route error that never names the cause. Stopping it is the fix, and
+# it needs an Administrator shell because it is a service control operation.
 echo "⚠️  Open an Administrator PowerShell and run: net stop was /y && minikube tunnel"
+echo "    (net stop was releases port 80 from Windows' web server, which otherwise blocks the tunnel)"
 echo ""
 # Local Minikube-only address; there is no TLS in front of it by design.
 echo "🔑 Argo CD: http://argocd.local | user: admin" # NOSONAR - local cluster address, not a credential

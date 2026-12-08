@@ -171,14 +171,15 @@ identity and cluster.
 
 | Item | Status on `main` | Evidence |
 |---|---|---|
-| Budget alerts | **GAP: only on PR #32** | `terraform/finops/` exists only on the PR branch |
-| Cost-control guidance | **GAP** | no demo lifecycle/teardown guidance in-tree |
-| Cost-relevant Terraform | **Partial** | `single_nat_gateway` for non-prod (good), but no tags usable for cost allocation, no budget, no guardrails |
-| Spend limits | **None by design** | no code can cap AWS spend; only alerts |
+| Budget alerts | **Present, not exercised** | `terraform/finops/` is tracked on `main` (6 files); the budget has never been applied, so delivery is unproven |
+| Cost-control guidance | **Present** | `docs/runbooks/phase-7-finops-demo-cost-controls.md` — operating model, session checklist, teardown reality |
+| Cost-relevant Terraform | **Partial** | `single_nat_gateway` for non-prod; cost-allocation tags on the VPC and EKS modules, but the bastion module and the ALB-controller IAM role carry only `Name`/`Environment` |
+| Spend limits | **None by design** | no code can cap AWS spend; a budget alert is a notification, not a guardrail |
+| Static validation | **Gap closed by this change** | `terraform/finops` is a separate root and was never initialised by `code-tests`; only `terraform/` was |
 
-Proposed work: bring `terraform/finops` (account-wide AWS Budget with actual+forecast
-notifications, local state, no secrets in the example) plus `docs/runbooks/phase-7-finops-demo-cost-controls.md`,
-add cost-allocation tags to the main stack, and wire static validation into CI.
+Proposed work: apply the budget root in an AWS account and confirm one alert
+arrives, and extend `Project`/`ManagedBy` to the bastion module and the ALB IAM
+role so the tags are consistent across everything the stack creates.
 
 ## Cross-cutting items found during the audit
 

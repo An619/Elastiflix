@@ -105,6 +105,17 @@ jobs:
               run: terraform -chdir=terraform init -backend=false
             - name: Validate Terraform configuration
               run: terraform -chdir=terraform validate
+            # terraform/finops is a separate root, not a module of terraform/.
+            # The two steps above only ever initialised the root, so a syntax or
+            # reference error in the budget configuration reaches main untouched:
+            # `fmt -check -recursive` covers formatting, and Checkov checks
+            # misconfiguration, but neither proves the module is valid.
+            # No backend and no AWS credentials - `-backend=false` resolves the
+            # provider schema only, which is all `validate` needs.
+            - name: Initialize the FinOps budget root
+              run: terraform -chdir=terraform/finops init -backend=false
+            - name: Validate the FinOps budget root
+              run: terraform -chdir=terraform/finops validate
             - name: Validate Ansible playbook syntax
               run: |
                   python3 -m venv /tmp/ansible-venv

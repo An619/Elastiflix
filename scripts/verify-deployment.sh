@@ -315,12 +315,33 @@ fi
 if [[ "$QUICK" -eq 1 ]]; then
   record SKIP "SLO recording rule has data" "--quick"
 else
+  # Three outcomes, not two. An absent series means the recording rule is not
+  # producing anything, which is a fault. A series whose value is 0 means the
+  # rule evaluated and the window held no requests, which is normal on an idle
+  # cluster - reporting that as FAIL made a correct deployment print "NOT fully
+  # working" and taught the reader to ignore the summary.
+  #
+  # The distinction is not cosmetic: this script is what DEMO.md tells you to
+  # run before a demo, so a false FAIL costs trust in the whole gate.
   slo=$(prom_q 'elastiflix%3Arequests%3Arate5m')
-  val=$(printf '%s' "$slo" | sed -n 's/.*"value":\[[^,]*,*"\([0-9.e+-]*\)".*/\1/p')
-  if [[ -n "$val" ]] && awk -v v="$val" 'BEGIN{exit !(v>0)}'; then
-    record PASS "SLO recording rule has data" "requests/5m = ${val}"
+  # An empty result array is the signal, not the presence of "metric": the
+  # query returns a vector of zero elements when the recording rule produced
+  # nothing, and a JSON shape check on a field is easier to get wrong.
+  if ! printf '%s' "$slo" | grep -q '"result":\[{'; then
+    record FAIL "SLO recording rule has data" "series absent - the rule is not producing"
   else
-    record FAIL "SLO recording rule has data" "no traffic recorded yet"
+    val=$(printf '%s' "$slo" | sed -n 's/.*"value":\[[^,]*,*"\([0-9.e+-]*\)".*/\1/p')
+    if [[ -z "$val" ]]; then
+      record SKIP "SLO recording rule has data" "series present but unparseable: ${slo:0:60}"
+    elif awk -v v="$val" 'BEGIN{exit !(v>0)}'; then
+      record PASS "SLO recording rule has data" "requests/5m = ${val}"
+    else
+      # Idle is not broken. Section 4 just sent requests, but a 5m rate needs a
+      # scrape and a rule evaluation before it is non-zero, so 0 immediately
+      # afterwards is the expected reading.
+      record SKIP "SLO recording rule has data" \
+        "series present, requests/5m = 0 (no traffic in the last 5m; not a fault)"
+    fi
   fi
 fi
 

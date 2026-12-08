@@ -111,6 +111,29 @@ fi
 
 if [[ "$args" == *"get application"* ]]; then
   case "$args" in
+    # The Application-spec drift check (verify-deployment.sh section 11) reads
+    # the live Helm values and compares them with the file in the repository.
+    # FAKE_APP_VALUES selects what the cluster returns:
+    #   file   - the repository's own text, which is the no-drift case
+    #   stale  - one key flipped, which is the drift that went unnoticed twice
+    #   empty  - nothing, which must not be read as a match
+    *".spec.source.helm.values"*)
+      case "${FAKE_APP_VALUES:-file}" in
+        file|stale)
+          # Kubernetes stores a block scalar with its indentation stripped, so
+          # the stub reproduces that rather than echoing the manifest verbatim.
+          _vals=$(awk '/^[[:space:]]*values:[[:space:]]*\|/{i=1;match($0,/^ */);b=RLENGTH;next}
+                        i{match($0,/^ */);if($0~/^[[:space:]]*$/)next;if(RLENGTH<=b)exit;print}' \
+                    "$VERIFY_REPO_ROOT/kubernetes/argocd-monitoring.yaml" | sed 's/^        //')
+          if [ "${FAKE_APP_VALUES}" = "stale" ]; then
+            printf '%s\n' "$_vals" | sed 's/^  enabled: true$/  enabled: false/'
+          else
+            printf '%s\n' "$_vals"
+          fi
+          ;;
+        *) : ;;
+      esac
+      exit 0 ;;
     # Empty = automated sync disabled, which is what bootstrap.sh step 9 does.
     # FAKE_AUTOSYNC=on simulates the post-bootstrap state where it is re-enabled.
     *".spec.syncPolicy.automated"*)
@@ -154,7 +177,8 @@ class VerifyDeploymentTests(unittest.TestCase):
         stub.write_text(KUBECTL_STUB, encoding="utf-8")
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
         self.env = dict(os.environ,
-                        PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}")
+                        PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}",
+                        VERIFY_REPO_ROOT=str(ROOT))
 
     def run_script(self, mode, *args):
         env = dict(self.env, FAKE_MODE=mode)
@@ -296,6 +320,41 @@ class VerifyDeploymentTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("OutOfSync/Healthy", result.stdout)
+
+    # --- Application-spec drift ------------------------------------------
+    #
+    # Argo CD compares the cluster against the Application object it can see,
+    # not against the file in Git, so a merged change to an Application
+    # manifest has no effect until it is applied by hand. Twice on this
+    # project that meant argocd-monitoring.yaml said one thing while the
+    # cluster ran another, with Synced/Healthy reported the whole time.
+
+    def test_matching_application_spec_is_a_pass(self):
+        result = self.run_script("healthy")
+        self.assertIn("Application specs match Git", result.stdout)
+        self.assertIn("PASS", result.stdout)
+
+    def test_stale_application_spec_fails_the_run(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_APP_VALUES="stale")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("live spec differs", result.stdout)
+
+    def test_unreadable_application_values_never_pass(self):
+        """An empty values block must not compare equal to a real one.
+
+        The failure mode worth guarding: if the query returns nothing (wrong
+        path, missing RBAC) both sides could normalise to empty and the check
+        would report PASS while comparing nothing at all.
+        """
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_APP_VALUES="empty")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("live spec differs", result.stdout)
 
     def test_quick_skips_the_slow_index_checks(self):
         out = self.run_script("healthy", "--quick").stdout

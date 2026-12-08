@@ -120,8 +120,18 @@ jobs:
                   set -o pipefail
                   step() {
                     if ! out=$(terraform -chdir=terraform/finops "$@" -no-color 2>&1); then
-                      echo "::error title=terraform $1 failed (terraform/finops)::$out"
-                      echo "$out"
+                      # A raw newline inside ::error:: truncates the annotation at
+                      # the first line and the rest is read as workflow commands,
+                      # so encode them. The summary carries the untruncated text.
+                      printf '%s\n' "$out"
+                      {
+                        echo "### terraform $1 failed (terraform/finops)"
+                        echo '```'
+                        printf '%s\n' "$out"
+                        echo '```'
+                      } >> "$GITHUB_STEP_SUMMARY"
+                      msg=$(printf '%s' "$out" | head -c 800 | sed ':a;N;$!ba;s/\n/%0A/g')
+                      echo "::error title=terraform $1 failed in terraform/finops::$msg"
                       exit 1
                     fi
                   }

@@ -317,7 +317,8 @@ else
         if [[ "$svc_type" == "NodePort" ]]; then
           echo "        the controller is a NodePort service; 'minikube tunnel' forwards only LoadBalancer services."
           echo "        either run: minikube service ingress-nginx-controller -n ingress-nginx --url"
-          echo "        then:       INGRESS_URL=http://elastiflix.local:<port>/ ./scripts/verify-deployment.sh"
+          # NOSONAR - a local Minikube address in printed guidance, not a transport
+          echo "        then:       INGRESS_URL=http://elastiflix.local:<port>/ ./scripts/verify-deployment.sh" # NOSONAR
           echo "        or make it load-balanced: kubectl patch svc ingress-nginx-controller -n ingress-nginx -p '{\"spec\":{\"type\":\"LoadBalancer\"}}'"
         fi
         ;;

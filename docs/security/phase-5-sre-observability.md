@@ -68,7 +68,7 @@ as a healthy service, and the runbook says the same thing.
   bundle while the API is healthy is invisible to this SLO.
 - The objective has never been measured. It is a proposal for a demo deployment.
 
-## Alert delivery: now enabled, to a local sink not a mailbox
+## Alert delivery: enabled and verified by email
 
 This section previously said `alertmanager.enabled` stays `false` because there
 was no approved destination, owner or escalation policy. That reasoning held
@@ -89,19 +89,23 @@ What is enabled now:
   The match is on the alert name rather than the namespace because
   `ElastiflixBackendMetricsMissing` is produced by `absent()` and carries no
   namespace label — namespace-only routing silently dropped it.
+- Delivery is by email through a Mailtrap sandbox, verified on 2026-12-08:
+  `ElastiflixSLOObjectiveMiss` arrived at 97.49 % availability against the
+  99.5 % objective. The first attempt used Gmail, but App Passwords were not
+  available on the account, so the receiver changed and only credentials moved.
 - `kubernetes/monitoring/mailpit.yaml` runs a local SMTP sink with a web
-  inbox, because Gmail App Passwords were unavailable on the account used and
-  the free SMTP providers required a signup that did not complete.
+  inbox. It is kept as an offline fallback for demos without external
+  credentials; it is no longer the primary receiver.
 
-**Be precise about what this proves and what it does not.** It proves the chain
-end to end: the rule evaluates, fires, Alertmanager renders a message, and the
-message leaves the cluster and arrives somewhere readable. It does **not**
-provide paging coverage. A sink that is only opened during a demo is the same
-failure this section originally warned about — the alert is delivered to a
-place nobody watches.
+**Be precise about what this proves and what it does not.** The chain is
+confirmed at every step: the rule evaluates, holds its `for: 10m` period,
+fires, Alertmanager renders a message, and an external SMTP provider accepts
+it. It does **not** provide paging coverage — Mailtrap captures mail rather
+than forwarding it, so nothing reaches a human's inbox and no escalation
+policy exists.
 
-The remaining operator decision is unchanged: choose a real receiver that
-someone owns, point `ALERTMANAGER_SMTP_*` at it, and re-run
+The remaining operator decision is unchanged: choose a receiver that forwards
+to someone on call, point `ALERTMANAGER_SMTP_*` at it, and re-run
 `scripts/alertmanager-smtp.sh`. No code changes are needed — only credentials.
 
 ## Verification performed

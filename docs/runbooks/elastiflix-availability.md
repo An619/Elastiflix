@@ -7,19 +7,27 @@ Applies to `ElastiflixSLOFastBurn`, `ElastiflixSLOSlowBurn`,
 
 ## Read this first
 
-**Alerts are delivered to a local inbox, not to a person.** `alertmanager.enabled`
-is `true` and delivery was verified end to end on 2026-12-07: both
-`ElastiflixSLOObjectiveMiss` and a test alert arrived at the Mailpit sink in
-`kubernetes/monitoring/mailpit.yaml`, readable with
-`kubectl -n monitoring port-forward svc/mailpit 8025:8025`.
+**Alerts are delivered by email.** `alertmanager.enabled` is `true` and delivery
+was verified end to end on 2026-12-08: `ElastiflixSLOObjectiveMiss` arrived in
+the Mailtrap sandbox inbox at 97.49 % availability against the 99.5 % objective.
+The chain is confirmed at every step - the rule evaluated, held for its 10m
+`for:` period, fired, Alertmanager rendered the message, and an external SMTP
+provider accepted it.
 
-Be precise about what that proves. The chain - rule evaluates, fires,
-Alertmanager renders a message, the message is delivered - is confirmed. The
-receiver is a sink nobody is on call for, so **"delivered" still is not
-"someone was told"**. Read this runbook when you look at Prometheus yourself.
+Credentials live only in the cluster (`alertmanager-config` and
+`alertmanager-smtp`, both written by `scripts/alertmanager-smtp.sh`). Changing
+provider means re-running that script with different `ALERTMANAGER_SMTP_*`
+values and restarting the StatefulSet; no repository change is involved.
 
-Replace the sink with a mailbox someone owns by setting `ALERTMANAGER_SMTP_*`
-and re-running `scripts/alertmanager-smtp.sh`; no code change is needed.
+Two limits worth stating plainly. Mailtrap is a sandbox: it captures mail
+rather than delivering it onward, so this proves the pipeline works and does
+**not** page a person. And the `for: 10m` delay is real - an alert that just
+became true is `pending`, not `firing`, and nothing is sent until the condition
+holds for the full ten minutes. Check `alertstate` in Prometheus before
+concluding that delivery is broken.
+
+`kubernetes/monitoring/mailpit.yaml` remains as an offline fallback inbox for
+demos without external credentials.
 
 ## Step 1 — establish whether the signal is real
 

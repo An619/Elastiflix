@@ -25,6 +25,11 @@ NS_ELK="elastic-stack"
 NS_MON="monitoring"
 NS_ARGOCD="argocd"
 ES_INDEX="elastiflix-movies"
+# Where the ingress is expected to answer on this machine. The default is the
+# documented URL; override it when the ingress is reached through a NodePort
+# forward, e.g. INGRESS_URL=http://elastiflix.local:60166/
+INGRESS_URL="${INGRESS_URL:-http://elastiflix.local/}"
+
 # The catalogue is 6,959 documents (data-loader/movies/movies.json.gz). Anything
 # materially below this means ingestion is incomplete, not merely in progress.
 EXPECTED_DOCS=6959
@@ -285,6 +290,41 @@ else
     record PASS "elastiflix.local resolves" "$host_ip"
   else
     record SKIP "elastiflix.local resolves" "add it to the hosts file (see docs/runbooks)"
+  fi
+
+  # The address field and a hosts entry are both metadata. Neither proves a
+  # request reaches the cluster, and this section used to stop there: on
+  # Windows with the docker driver the controller is a NodePort service,
+  # `minikube tunnel` forwards only LoadBalancer services, and port 80 on the
+  # host is closed while every field above reads correctly. The browser said
+  # "site cannot be reached" and the verifier said PASS.
+  #
+  # Only a request carrying the ingress Host header answers the actual
+  # question, because nginx routes on Host and ignores the port.
+  if ! command -v curl >/dev/null 2>&1; then
+    record SKIP "elastiflix.local answers on the host" "curl not available"
+  else
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+             -H 'Host: elastiflix.local' "$INGRESS_URL" 2>/dev/null)
+    code=${code:-000}
+    case "$code" in
+      2*|3*|401|403)
+        record PASS "elastiflix.local answers on the host" "HTTP $code from $INGRESS_URL" ;;
+      000)
+        record FAIL "elastiflix.local answers on the host" "no answer from $INGRESS_URL"
+        svc_type=$(kubectl -n ingress-nginx get svc ingress-nginx-controller \
+                     -o jsonpath='{.spec.type}' 2>/dev/null)
+        if [[ "$svc_type" == "NodePort" ]]; then
+          echo "        the controller is a NodePort service; 'minikube tunnel' forwards only LoadBalancer services."
+          echo "        either run: minikube service ingress-nginx-controller -n ingress-nginx --url"
+          # NOSONAR - a local Minikube address in printed guidance, not a transport
+          echo "        then:       INGRESS_URL=http://elastiflix.local:<port>/ ./scripts/verify-deployment.sh" # NOSONAR
+          echo "        or make it load-balanced: kubectl patch svc ingress-nginx-controller -n ingress-nginx -p '{\"spec\":{\"type\":\"LoadBalancer\"}}'"
+        fi
+        ;;
+      *)
+        record FAIL "elastiflix.local answers on the host" "HTTP $code from $INGRESS_URL" ;;
+    esac
   fi
 fi
 

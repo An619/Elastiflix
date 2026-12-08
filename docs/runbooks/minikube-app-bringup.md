@@ -311,6 +311,38 @@ Administrator** (Windows) or with `sudo` (Linux):
 minikube tunnel
 ```
 
+**`minikube tunnel` only forwards `LoadBalancer` services.** `minikube addons enable ingress`
+installs the controller as `NodePort`, so on a fresh cluster the tunnel starts, prints
+`✅ Tunnel successfully started`, and binds **nothing on port 80**. The address field above still
+populates, because that is the node IP — so every indicator reads correctly while the browser says
+"site cannot be reached".
+
+`bootstrap.sh` patches the controller to `LoadBalancer` for this reason. To repair a cluster
+bootstrapped before that change, or to check:
+
+```bash
+kubectl -n ingress-nginx get svc ingress-nginx-controller   # TYPE should be LoadBalancer
+kubectl -n ingress-nginx patch svc ingress-nginx-controller -p '{"spec":{"type":"LoadBalancer"}}'
+```
+
+On Windows, the tunnel also needs port 80 free. The World Wide Web Publishing Service (`W3SVC`,
+installed with IIS) holds it by default, and the tunnel then fails with a generic route error that
+never names the cause. In an **Administrator** PowerShell:
+
+```powershell
+Get-Service W3SVC          # expect Stopped once the fix below has run
+net stop was /y            # `was` is W3SVC
+minikube tunnel
+```
+
+If you would rather not stop a system service, forward the NodePort instead — `nginx` routes on the
+`Host` header and ignores the port, so the name in the hosts file still works:
+
+```bash
+minikube service ingress-nginx-controller -n ingress-nginx --url
+# then browse http://elastiflix.local:<port>
+```
+
 The ingress is host-based, so `elastiflix.local` has to resolve to the cluster before a browser can
 use it. Add the hosts once (Linux / macOS / WSL):
 
@@ -319,7 +351,16 @@ echo "$(minikube ip) elastiflix.local api.elastiflix.local kibana.local grafana.
 ```
 
 On Windows the file is `C:\Windows\System32\drivers\etc\hosts` and needs an Administrator
-editor. `verify-deployment.sh` reports `elastiflix.local resolves` as **SKIP** when the entry is
+editor. Do **not** run the `sudo tee` line above there: `sudo` does not exist in Git Bash, and
+`/etc/hosts` is not the file Windows reads. Add one line by hand instead — and check first, because
+a second `elastiflix.local` entry silently wins or loses depending on its position:
+
+```
+127.0.0.1  elastiflix.local api.elastiflix.local
+```
+
+Use `127.0.0.1`, not `minikube ip`: with the docker driver `192.168.49.2` is inside the VM and is
+not routable from Windows, whereas the tunnel and `minikube service` both bind on the host loopback. `verify-deployment.sh` reports `elastiflix.local resolves` as **SKIP** when the entry is
 missing, which is why a verdict with skips is weaker than one without.
 
 ```bash

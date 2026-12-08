@@ -53,9 +53,14 @@ variable "alert_threshold_percentages" {
   default     = [25, 50, 75, 100]
 
   validation {
-    condition = length(var.alert_threshold_percentages) > 0 &&
+    # Bracketed on purpose: Terraform parses a newline inside parentheses as the
+    # end of the expression, so this condition written flush on three lines is
+    # "Invalid expression" at `terraform init` - the module never validated.
+    condition = (
+      length(var.alert_threshold_percentages) > 0 &&
       length(distinct(var.alert_threshold_percentages)) == length(var.alert_threshold_percentages) &&
       alltrue([for threshold in var.alert_threshold_percentages : threshold > 0 && threshold <= 100])
+    )
     error_message = "alert_threshold_percentages must be non-empty, distinct values greater than 0 and no more than 100."
   }
 }

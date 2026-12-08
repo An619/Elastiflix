@@ -138,7 +138,7 @@ live.
 | Prometheus scraping | **GAP** | no `ServiceMonitor`; `kube-prometheus-stack` is deployed but nothing selects the backend |
 | Prometheus rules / SLOs | **GAP: absent** | no `PrometheusRule` |
 | Dashboards | **GAP: absent** | no Grafana dashboard ConfigMaps |
-| Alert delivery | **Verified, sink only** | Delivered end to end to a local Mailpit inbox on 2026-12-07; still no owner or escalation policy, so it is not paging cover |
+| Alert delivery | **Verified by email** | `ElastiflixSLOObjectiveMiss` delivered to a Mailtrap sandbox on 2026-12-08; still no owner or escalation policy, so it is not paging cover |
 | Validation | **GAP** | nothing parses PromQL before merge |
 
 Proposed work: bounded-cardinality `status_class`/`route` response counters and a latency
@@ -149,7 +149,7 @@ validator wired into CI.
 Superseded on 2026-12-07: every row above is now closed. `/metrics` exposes
 `route`/`status_class` counters and a latency histogram; a `ServiceMonitor`
 scrapes both backend pods; the SLO rules evaluate; delivery was verified to a
-Mailpit sink. The remaining gap is not technical — the receiver has no owner.
+Mailtrap sandbox. The remaining gap is not technical — the receiver has no owner.
 
 ### Phase 6 — Backup and disaster recovery
 

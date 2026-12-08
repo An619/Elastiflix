@@ -244,7 +244,7 @@ decision. **Terraform modules are version-pinned, not commit-pinned.**
 | cosign verified only inside the publishing job | No admission controller in the cluster |
 | No admission policy engine (Kyverno etc.) | Deliberate: avoids a new cluster dependency |
 | Elasticsearch security disabled | Demo-scope decision, compensated by default-deny NetworkPolicies |
-| Alert delivery is to a local Mailpit sink, not a person | Delivery is verified end to end; the receiver is a demo inbox with no owner or escalation policy, so it is not paging cover |
+| Alert delivery is by email to a Mailtrap sandbox, not to a person | Delivery verified end to end on 2026-12-08; the sandbox captures mail rather than forwarding it, so there is still no owner or escalation policy |
 | `elastic-stack` namespace audit-only | Filebeat needs `DAC_READ_SEARCH` to read root-owned node logs |
 | No resource quotas | Not yet scoped per namespace |
 | Argo CD ingress over plain HTTP | Local Minikube convenience |

@@ -86,8 +86,14 @@ if [[ "$args" == *"get --raw"*"up%7Bjob"* ]]; then
   exit 0
 fi
 if [[ "$args" == *"get --raw"*"elastiflix%3Arequests"* ]]; then
+  # Three shapes, because the check distinguishes them:
+  #   broken    - no series at all: the recording rule produces nothing (FAIL)
+  #   idle      - series present with value 0: no traffic in the window (SKIP)
+  #   otherwise - traffic in the window (PASS)
   if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
-  else echo '{"data":{"result":[{"value":[1,"0.42"]}]}}'; fi
+  elif [ "${FAKE_SLO:-}" = "idle" ]; then
+    echo '{"data":{"result":[{"metric":{"__name__":"elastiflix:requests:rate5m"},"value":[1,"0"]}]}}'
+  else echo '{"data":{"result":[{"metric":{"__name__":"elastiflix:requests:rate5m"},"value":[1,"0.42"]}]}}'; fi
   exit 0
 fi
 
@@ -355,6 +361,32 @@ class VerifyDeploymentTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("live spec differs", result.stdout)
+
+    # --- an idle SLO window is not a fault --------------------------------
+    #
+    # elastiflix:requests:rate5m is 0 whenever no request arrived in the last
+    # five minutes, which is the normal state of a laptop cluster. The check
+    # used to report that as FAIL, so a correct deployment printed "Deployment
+    # is NOT fully working" and the summary became noise.
+
+    def test_idle_slo_window_is_a_skip_not_a_failure(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_SLO="idle")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no traffic in the last 5m", result.stdout)
+        self.assertNotIn("FAIL", result.stdout)
+
+    def test_absent_slo_series_is_still_a_failure(self):
+        """The guard this change must not weaken.
+
+        No series means the recording rule is not producing, which is a real
+        fault - unlike a series that exists and reads zero.
+        """
+        result = self.run_script("broken")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("series absent", result.stdout)
 
     def test_quick_skips_the_slow_index_checks(self):
         out = self.run_script("healthy", "--quick").stdout

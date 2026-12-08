@@ -112,10 +112,21 @@ jobs:
             # misconfiguration, but neither proves the module is valid.
             # No backend and no AWS credentials - `-backend=false` resolves the
             # provider schema only, which is all `validate` needs.
-            - name: Initialize the FinOps budget root
-              run: terraform -chdir=terraform/finops init -backend=false
+            # Terraform's own diagnostic is the useful part of a failure here,
+            # and a bare "exit code 1" hides it. Emit it as an annotation so it
+            # appears on the pull request rather than only in a job log.
             - name: Validate the FinOps budget root
-              run: terraform -chdir=terraform/finops validate
+              run: |
+                  set -o pipefail
+                  step() {
+                    if ! out=$(terraform -chdir=terraform/finops "$@" -no-color 2>&1); then
+                      echo "::error title=terraform $1 failed (terraform/finops)::$out"
+                      echo "$out"
+                      exit 1
+                    fi
+                  }
+                  step init -backend=false
+                  step validate
             - name: Validate Ansible playbook syntax
               run: |
                   python3 -m venv /tmp/ansible-venv

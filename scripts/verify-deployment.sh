@@ -408,6 +408,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "11. Application specs match the repository"
+# ---------------------------------------------------------------------------
+# Argo CD compares the cluster against the Application object it can see, not
+# against the file in Git. On 2026-12-07 and 2026-12-08 a merged change to
+# kubernetes/argocd-monitoring.yaml therefore had no effect until it was applied
+# by hand, while every Application reported Synced/Healthy. Section 9 cannot see
+# that, because the sync status it reads is derived from the same stale object.
+if [[ -x "$(dirname "$0")/check-application-drift.sh" ]]; then
+  drift_out=$("$(dirname "$0")/check-application-drift.sh" 2>&1); drift_rc=$?
+  show "$drift_out"
+  if [[ "$drift_rc" -eq 0 ]]; then
+    record PASS "Application specs match Git" ""
+  elif [[ "$drift_rc" -eq 1 ]]; then
+    record FAIL "Application specs match Git" \
+      "$(printf '%s' "$drift_out" | grep FAIL | head -1 | sed 's/^ *//' | cut -c1-90)"
+  else
+    record SKIP "Application specs match Git" "could not read Applications from the cluster"
+  fi
+else
+  record SKIP "Application specs match Git" "scripts/check-application-drift.sh not found or not executable"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 TOTAL=$((PASS_COUNT + FAIL_COUNT + SKIP_COUNT))
@@ -449,3 +472,4 @@ fi
 
 [[ "$FAIL_COUNT" -eq 0 ]] || exit 1
 exit 0
+

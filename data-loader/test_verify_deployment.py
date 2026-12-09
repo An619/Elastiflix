@@ -28,9 +28,32 @@ SCRIPT = ROOT / "scripts" / "verify-deployment.sh"
 # Stands in for `curl` so section 6's reachability check is deterministic.
 #   FAKE_INGRESS_CODE=000  -> nothing listening (the Windows NodePort case)
 #   FAKE_INGRESS_CODE=404  -> reached the controller, no matching rule
+# The stub used to print the status code and nothing else, so it could answer
+# "what code came back" but never "which server answered". A real curl honours
+# -w and writes the body to stdout; both are needed now that section 6 reads
+# the page, because IIS on port 80 returns a perfectly good 200.
+#   FAKE_INGRESS_BODY=iis   -> Microsoft's placeholder page
+#   FAKE_INGRESS_BODY=app   -> the app (the default, matching a working cluster)
 CURL_STUB = r"""#!/usr/bin/env bash
 code="${FAKE_INGRESS_CODE:-200}"
-printf '%s' "$code"
+fmt=""
+for a in "$@"; do
+  prev="$cur"; cur="$a"
+  [ "$prev" = "-w" ] && fmt="$a"
+done
+# ${VAR-default}, not ${VAR:-default}: an empty body is a case under test
+# (a 200 from something that is neither IIS nor the app), so it must not fall
+# back to the working-cluster default.
+case "${FAKE_INGRESS_BODY-app}" in
+  iis) body='<html><head><title>IIS Windows</title></head><body>Internet Information Services</body></html>' ;;
+  "")  body='' ;;
+  *)   body='<html><head><title>Elastiflix</title></head><body><div id="root"></div></body></html>' ;;
+esac
+if [ -n "$fmt" ]; then
+  printf '%s' "${fmt//%\{http_code\}/$code}"
+else
+  printf '%s' "$body"
+fi
 exit 0
 """
 
@@ -458,6 +481,39 @@ class VerifyDeploymentTests(unittest.TestCase):
         self.assertTrue(line, result.stdout)
         self.assertIn("PASS", line[0])
         self.assertIn("HTTP 200", line[0])
+
+    # Both checks above assert a status code, and a status code does not name
+    # the server. IIS ships with Windows, binds port 80, and answers 200 with
+    # its own logo page - so the browser showed "Internet Information Services"
+    # while the verifier printed PASS. Measured against a live cluster on
+    # 2026-12-09. The body has to identify the app.
+    def test_port_80_answered_by_iis_fails_despite_a_200(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_INGRESS_CODE="200",
+                   FAKE_INGRESS_BODY="iis")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        line = [l for l in result.stdout.splitlines()
+                if "answers on the host" in l]
+        self.assertTrue(line, result.stdout)
+        self.assertIn("FAIL", line[0])
+        self.assertIn("IIS", line[0])
+        # And it must name the fix, not just the fault.
+        self.assertIn("net stop was /y", result.stdout)
+
+    def test_200_from_something_else_fails(self):
+        # A 200 that is neither IIS nor the app: a parked domain, a proxy, a
+        # captive portal. Still the wrong server, so still a failure.
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_INGRESS_CODE="200",
+                   FAKE_INGRESS_BODY="")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not the elastiflix page", result.stdout)
 
     def test_quick_skips_the_slow_index_checks(self):
         out = self.run_script("healthy", "--quick").stdout

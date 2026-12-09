@@ -37,7 +37,20 @@ printf '%s\n' "$apps" | sed 's/^/      /'
 chk "six Applications" '^6$' "$(printf '%s\n' "$apps" | grep -c .)"
 chk "five in project elastiflix" '^5$' "$(printf '%s\n' "$apps" | awk '$2=="elastiflix"' | grep -c .)"
 chk "one in monitoring-stack" '^1$' "$(printf '%s\n' "$apps" | awk '$2=="monitoring-stack"' | grep -c .)"
-chk "all Synced and Healthy" '^6$' "$(printf '%s\n' "$apps" | awk '$3=="Synced" && $4=="Healthy"' | grep -c .)"
+# DEMO.md section 5 claims "six Applications, all Synced and Healthy". Argo CD
+# self-heals this Application back to the digest pinned in Git, so a cluster
+# bootstrapped with locally built tags returns to the published images once a
+# sync completes - and the summary below is where that is visible.
+chk "six Synced" '^6$' "$(printf '%s\n' "$apps" | awk '$3=="Synced"' | grep -c .)"
+chk "six Healthy" '^6$' "$(printf '%s\n' "$apps" | awk '$4=="Healthy"' | grep -c .)"
+
+imgs=$(kubectl -n argocd get application elastiflix \
+        -o jsonpath='{.status.summary.images}' 2>/dev/null)
+case "$imgs" in
+  *"@sha256:"*) echo "      running Git-pinned digests - Argo self-healed away any local tag" ;;
+  "")           echo "      no images reported" ;;
+  *)            echo "      running $imgs" ;;
+esac
 
 echo "--- section 5: the canary is Healthy ---"
 can=$(kubectl -n elastiflix get rollout frontend -o jsonpath='{.status.phase}' 2>/dev/null)

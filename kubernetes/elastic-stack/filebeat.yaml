@@ -114,9 +114,24 @@ spec:
             limits:
               cpu: 500m
               memory: 384Mi
-          # `filebeat test output` exits non-zero when the configured Logstash
-          # output is unreachable, which is the health signal that matters for
-          # this collector.
+          # Readiness and liveness answer different questions, so they must not
+          # run the same command.
+          #
+          # Readiness: "can I deliver?" `filebeat test output` round-trips to
+          # Logstash, so it is the right signal for taking this pod out of
+          # service when the output is unreachable.
+          #
+          # Liveness: "am I broken?" Using the same command here was wrong. On
+          # 2026-12-09 this pod shipped 42,091 events with zero errors and was
+          # then SIGTERMed by the kubelet: the Logstash round-trip exceeded the
+          # 15s timeout while the collector was perfectly healthy. A slow
+          # consumer is not a broken shipper, and killing filebeat does not make
+          # Logstash faster - it closes 82 open file handles and starts over.
+          #
+          # `test config` reads and validates the mounted configuration and
+          # needs no network, so it fails only when the binary or its config is
+          # genuinely broken. pgrep is not available: the 9.x image is
+          # ubi9-minimal and ships no procps.
           readinessProbe:
             exec:
               command: ["filebeat", "test", "output", "-c", "/etc/filebeat.yml"]
@@ -125,10 +140,10 @@ spec:
             timeoutSeconds: 10
           livenessProbe:
             exec:
-              command: ["filebeat", "test", "output", "-c", "/etc/filebeat.yml"]
+              command: ["filebeat", "test", "config", "-c", "/etc/filebeat.yml"]
             initialDelaySeconds: 60
             periodSeconds: 60
-            timeoutSeconds: 15
+            timeoutSeconds: 10
             failureThreshold: 3
           volumeMounts:
             - name: config

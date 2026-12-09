@@ -304,12 +304,27 @@ else
   if ! command -v curl >/dev/null 2>&1; then
     record SKIP "elastiflix.local answers on the host" "curl not available"
   else
+    # A status code alone is not proof of *which* server answered. IIS is
+    # installed with Windows and holds port 80 by default; when it does, it
+    # returns 200 with its own logo page, and that 200 was being counted as a
+    # pass while the browser showed "Internet Information Services". The
+    # body has to carry the app's own title from frontend/index.html.
+    body=$(curl -s --max-time 5 -H 'Host: elastiflix.local' "$INGRESS_URL" 2>/dev/null)
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
              -H 'Host: elastiflix.local' "$INGRESS_URL" 2>/dev/null)
     code=${code:-000}
     case "$code" in
       2*|3*|401|403)
-        record PASS "elastiflix.local answers on the host" "HTTP $code from $INGRESS_URL" ;;
+        if printf '%s' "$body" | grep -qi 'Internet Information Services\|<title>IIS'; then
+          record FAIL "elastiflix.local answers on the host" \
+            "port 80 is answered by IIS, not the ingress - stop W3SVC"
+          echo "        'net stop was /y' in an Administrator shell, then restart 'minikube tunnel'."
+        elif printf '%s' "$body" | grep -q 'Elastiflix'; then
+          record PASS "elastiflix.local answers on the host" "elastiflix page, HTTP $code"
+        else
+          record FAIL "elastiflix.local answers on the host" \
+            "HTTP $code but not the elastiflix page"
+        fi ;;
       000)
         record FAIL "elastiflix.local answers on the host" "no answer from $INGRESS_URL"
         svc_type=$(kubectl -n ingress-nginx get svc ingress-nginx-controller \

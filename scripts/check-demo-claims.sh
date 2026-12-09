@@ -16,9 +16,18 @@ chk() { # chk "label" "expected-regex" "actual"
 }
 
 echo "--- section 0: the ingress answers on port 80 ---"
+# A bare 200 is not proof the cluster answered: IIS ships with Windows, holds
+# port 80, and serves its own 200 page. The body must be the app.
+ingress_body=$(curl -s --max-time 5 -H 'Host: elastiflix.local' http://127.0.0.1/ 2>/dev/null)
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
         -H 'Host: elastiflix.local' http://127.0.0.1/ 2>/dev/null)
-chk "ingress answers" '^200$' "${code:-000}"
+if printf '%s' "$ingress_body" | grep -qi 'Internet Information Services'; then
+  chk "ingress answers" '^200$' "IIS not ingress"
+elif printf '%s' "$ingress_body" | grep -q 'Elastiflix'; then
+  chk "ingress answers" '^200$' "${code:-000}"
+else
+  chk "ingress answers" '^200$' "${code:-000} wrong body"
+fi
 
 echo "--- section 3: Elasticsearch is green, catalogue is 6,959 ---"
 espod=$(kubectl -n elastic-stack get pods -l app=elasticsearch \

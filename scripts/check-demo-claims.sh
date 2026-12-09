@@ -57,8 +57,11 @@ can=$(kubectl -n elastiflix get rollout frontend -o jsonpath='{.status.phase}' 2
 chk "frontend Rollout Healthy" '^Healthy$' "$can"
 
 echo "--- section 1: the two routes DEMO says return 500 are SKIPped ---"
+# The verifier colourises PASS/SKIP with ANSI escapes, so the status word and
+# the check name are not separated by plain spaces. Matching the literal
+# "SKIP  POST" returned zero on a working cluster and reported a false failure.
 skips=$(./scripts/verify-deployment.sh 2>/dev/null \
-        | grep -c 'SKIP  POST /api/\(rerank\|hybrid\)/search')
+        | grep -c 'SKIP.*POST /api/\(rerank\|hybrid\)/search')
 chk "verifier skips rerank + hybrid" '^2$' "$skips"
 
 echo "--- section 3: traffic raises requests/5m off zero ---"

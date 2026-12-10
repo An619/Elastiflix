@@ -91,7 +91,11 @@ spec:
               mountPath: /var/cache/nginx
       volumes:
         - name: cache
-          emptyDir: {}
+          # An emptyDir without a sizeLimit can fill the node's disk. nginx
+          # writes only proxy temp files here, and it needs somewhere writable
+          # because the root filesystem is read-only.
+          emptyDir:
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service

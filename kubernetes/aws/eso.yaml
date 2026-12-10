@@ -1,4 +1,10 @@
-apiVersion: external-secrets.io/v1beta1
+# External Secrets Operator v1 API.
+#
+# These were external-secrets.io/v1beta1, which ESO serves with `served: false`
+# from v0.17.0 onward: `kubectl apply` rejects every object below against any
+# current operator, with "no matches for kind". The fields are unchanged
+# between v1beta1 and v1 (ESO's migration guide), so only the version moves.
+apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
   name: aws-secretsmanager
@@ -13,7 +19,7 @@ spec:
             name: external-secrets
             namespace: external-secrets
 ---
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: redis-secret
@@ -32,7 +38,7 @@ spec:
         key: elastiflix/redis
         property: redis-password
 ---
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: rabbitmq-secret

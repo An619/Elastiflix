@@ -75,117 +75,48 @@ kubectl argo rollouts version
 
 ## 3. Create the namespace and the Rollout
 
+**Do not hand-edit this file.** A 90-line heredoc pasted into a browser terminal
+truncates: the scrollback eats the middle of the block and you get a file that
+looks plausible and fails on an unknown field - which is what happened on the
+first attempt at this runbook.
+
+**One command, fetched from the repository.** It uses the GitHub API rather than
+`raw.githubusercontent.com` because the raw host is blocked on some networks and
+returns nothing, where the API returns the file or a clear 404:
+
 ```bash
 kubectl create namespace elastiflix
+
+curl -fsSL -o rehearsal.yaml \
+  https://api.github.com/repos/An619/Elastiflix/contents/docs/runbooks/killercoda-rehearsal.yaml \
+  -H 'Accept: application/vnd.github.raw'
+
+head -6 rehearsal.yaml          # expect: apiVersion: v1 / kind: Service
+grep -c '^---' rehearsal.yaml   # expect: 2
+kubectl apply -f rehearsal.yaml --dry-run=client   # expect: 3 objects, no error
 ```
 
-Save this as **`rehearsal.yaml`**. It is the repository's
-`kubernetes/application/frontend/deployment.yaml` and `service.yaml`, reduced to
-what the canary needs:
-
-- the **AnalysisRun steps are removed** — they query Prometheus, which is not
-  installed on a 4 GB node, and an Analysis that finds no data **fails closed**,
-  which would abort every rollout and teach you nothing
-- the **real image is kept**, so you see the pods start
-- the digest is **not** pinned, so you can change the tag and trigger a rollout
+**Expected:** the last command names two Services and one Rollout, with no
+`error:`. Then:
 
 ```bash
-cat > rehearsal.yaml <<'YAML'
-apiVersion: v1
-kind: Service
-metadata:
-  name: frontend
-  namespace: elastiflix
-spec:
-  selector:
-    app: frontend
-  ports:
-    - name: http
-      port: 80
-      targetPort: http
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: frontend-canary
-  namespace: elastiflix
-spec:
-  selector:
-    app: frontend
-  ports:
-    - name: http
-      port: 80
-      targetPort: http
----
-apiVersion: argoproj.io/v1alpha1
-kind: Rollout
-metadata:
-  name: frontend
-  namespace: elastiflix
-spec:
-  replicas: 2
-  progressDeadlineSeconds: 600
-  strategy:
-    canary:
-      stableService: frontend
-      canaryService: frontend-canary
-      maxSurge: 1
-      maxUnavailable: 0
-      steps:
-        - setWeight: 10
-        - pause: { duration: 30s }
-        - setWeight: 25
-        - pause: { duration: 30s }
-        - setWeight: 50
-        - pause: { duration: 30s }
-        - setWeight: 100
-  selector:
-    matchLabels:
-      app: frontend
-  template:
-    metadata:
-      labels:
-        app: frontend
-    spec:
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 101
-        runAsGroup: 101
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: frontend
-          image: an619/elastiflix-frontend:v1-rehearsal
-          ports:
-            - name: http
-              containerPort: 8080
-          resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              memory: 256Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
-            capabilities:
-              drop: ["ALL"]
-          readinessProbe:
-            httpGet:
-              path: /
-              port: http
-            initialDelaySeconds: 10
-            periodSeconds: 5
-            timeoutSeconds: 3
-YAML
-
 kubectl apply -f rehearsal.yaml
 ```
 
-**The image tag `v1-rehearsal` does not exist yet.** That is deliberate: it gives
-you a broken first rollout, which is the most useful thing to rehearse. If you
-would rather skip straight to the happy path, replace it with the published tag
-first:
+### What is in that file, and what was removed
+
+It is `kubernetes/application/frontend/deployment.yaml` and `service.yaml`
+reduced to what a canary needs:
+
+- the **`analysis:` steps are removed** — they query Prometheus, which is not
+  installed on a 4 GB node, and an Analysis that finds no data **fails closed**,
+  aborting every rollout for a reason unrelated to the canary
+- the **digest is not pinned**, so a tag change triggers a new revision
+- **one container**, no ServiceAccount, no second volume mount
+
+The image tag `v1-rehearsal` **does not exist**. That is deliberate: it gives a
+broken first rollout, which is the most useful thing to rehearse. To skip
+straight to the happy path:
 
 ```bash
 sed -i 's|an619/elastiflix-frontend:v1-rehearsal|an619/elastiflix-frontend:latest|' rehearsal.yaml

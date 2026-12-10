@@ -1,0 +1,102 @@
+# Rehearsal manifest for docs/runbooks/killercoda-rehearsal.md.
+#
+# This is kubernetes/application/frontend/deployment.yaml and service.yaml,
+# reduced to what an Argo Rollouts canary needs on a 4 GB single node.
+#
+# Removed on purpose:
+#   - the `analysis:` steps. They query Prometheus at
+#     monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local, which
+#     is not installed on the 4 GB playground. An Analysis with no data fails
+#     closed, so every rollout aborts for a reason unrelated to the canary.
+#   - the pinned image digest, so changing the tag produces a new revision.
+#   - the second container, the ServiceAccount and the extra volume mounts.
+#
+# The image tag below does not exist. That is deliberate: it produces a broken
+# first rollout whose stable ReplicaSet keeps serving, which is the behaviour
+# the rehearsal exists to demonstrate.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: elastiflix
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-canary
+  namespace: elastiflix
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: frontend
+  namespace: elastiflix
+spec:
+  replicas: 2
+  progressDeadlineSeconds: 600
+  strategy:
+    canary:
+      stableService: frontend
+      canaryService: frontend-canary
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        - setWeight: 10
+        - pause: { duration: 30s }
+        - setWeight: 25
+        - pause: { duration: 30s }
+        - setWeight: 50
+        - pause: { duration: 30s }
+        - setWeight: 100
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: an619/elastiflix-frontend:v1-rehearsal
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3

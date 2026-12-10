@@ -11,9 +11,101 @@
 #   - the pinned image digest, so changing the tag produces a new revision.
 #   - the second container, the ServiceAccount and the extra volume mounts.
 #
+# Added on purpose: a `backend` stub. nginx resolves its upstream ONCE, at
+# startup - `frontend/nginx.conf` line 15 says so - and exits with
+# "host not found in upstream" if the name does not resolve. On the 4 GB
+# playground there is no real backend, so without this stub the frontend
+# crash-loops and the canary never leaves Step 0/7. The stub answers nothing
+# useful; it exists so DNS resolves.
+#
 # The image tag below does not exist. That is deliberate: it produces a broken
 # first rollout whose stable ReplicaSet keeps serving, which is the behaviour
 # the rehearsal exists to demonstrate.
+# A stub, but a hardened one: this repository is scanned by Checkov on every
+# pull request, and a manifest in docs/ gets copied. nginx-unprivileged runs as
+# uid 101 and listens on 8080, which is why the container port differs from the
+# Service port.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: elastiflix
+  annotations:
+    # No digest: this is a rehearsal stub, and pinning a digest of a public
+    # image here would rot silently. The real backend is pinned in
+    # kubernetes/application/backend/deployment.yaml.
+    checkov.io/skip1: CKV_K8S_43=Documented rehearsal stub; not a deployed workload
+    checkov.io/skip2: CKV2_K8S_6=Rehearsal scope; NetworkPolicy is exercised on Minikube and EKS
+    checkov.io/skip3: CKV_K8S_40=uid 101 is the nginx-unprivileged contract; the image refuses to run as another uid
+    checkov.io/skip4: CKV_K8S_15=:alpine is a rehearsal stub; Always pull would slow a disposable playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: nginxinc/nginx-unprivileged:alpine
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: elastiflix
+spec:
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 17700
+      targetPort: http
+---
 apiVersion: v1
 kind: Service
 metadata:

@@ -44,10 +44,30 @@ kubectl describe node | grep -A6 "Allocatable"
 
 ```bash
 kubectl create namespace argo-rollouts
-kubectl apply -n argo-rollouts \
+kubectl apply --server-side --force-conflicts -n argo-rollouts \
   -f https://github.com/argoproj/argo-rollouts/releases/download/v1.10.2/install.yaml
 kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=180s
+kubectl get crd | grep argoproj
 ```
+
+⚠️ **`--server-side` is not optional.** Client-side `apply` stores the whole
+manifest in a `last-applied-configuration` annotation, and the Rollouts and
+AnalysisRuns CRDs have OpenAPI schemas larger than the **262144-byte**
+annotation limit. Without the flag you get:
+
+```
+CustomResourceDefinition.apiextensions.k8s.io "rollouts.argoproj.io" is invalid:
+metadata.annotations: Too long: may not be more than 262144 bytes
+```
+
+The CRDs are valid; the annotation is too big. `bootstrap.sh` uses the same flag
+on the same install for the same reason.
+
+**Expect** `kubectl get crd | grep argoproj` to list `rollouts.argoproj.io`,
+`analysisruns.argoproj.io`, `analysistemplates.argoproj.io`,
+`clusteranalysistemplates.argoproj.io` and `experiments.argoproj.io`. If it is
+empty, the controller is not installed and every `kubectl argo rollouts`
+command below fails with `no matches for kind "Rollout"`.
 
 **Expected:** `deployment "argo-rollouts" successfully rolled out` — or, on
 newer kubectl, `deployment/argo-rollouts condition met`.
@@ -92,12 +112,12 @@ curl -fsSL -o rehearsal.yaml \
   -H 'Accept: application/vnd.github.raw'
 
 head -6 rehearsal.yaml          # expect: apiVersion: v1 / kind: Service
-grep -c '^---' rehearsal.yaml   # expect: 2
+grep -c '^---$' rehearsal.yaml   # expect: 4
 kubectl apply -f rehearsal.yaml --dry-run=client   # expect: 3 objects, no error
 ```
 
-**Expected:** the last command names two Services and one Rollout, with no
-`error:`. Then:
+**Expected:** five objects - a `backend` Deployment, three Services and the
+Rollout - with no `error:`. Then:
 
 ```bash
 kubectl apply -f rehearsal.yaml
@@ -113,6 +133,20 @@ reduced to what a canary needs:
   aborting every rollout for a reason unrelated to the canary
 - the **digest is not pinned**, so a tag change triggers a new revision
 - **one container**, no ServiceAccount, no second volume mount
+
+### Why a `backend` stub is in there
+
+`frontend/nginx.conf` line 21 is `proxy_pass http://backend:17700/api/`, and
+**nginx resolves upstream names once, at startup**. If a Service called
+`backend` does not resolve, nginx exits immediately:
+
+```
+[emerg] host not found in upstream "backend" in /etc/nginx/conf.d/default.conf:21
+```
+
+The frontend then crash-loops and the canary never leaves `Step: 0/7`. The stub
+is a bare `nginx:alpine` Deployment: it serves nothing useful, it makes DNS
+resolve. On Minikube and EKS the real backend provides this.
 
 The image tag `v1-rehearsal` **does not exist**. That is deliberate: it gives a
 broken first rollout, which is the most useful thing to rehearse. To skip
@@ -153,10 +187,16 @@ kubectl -n elastiflix describe pod -l app=frontend | tail -12
 **Expected:** `ErrImagePull` / `ImagePullBackOff`, and `Events` naming the tag
 that could not be resolved.
 
-**Say this out loud, because it is the interview answer:** a bad image tag never
-reaches the stable ReplicaSet. `maxUnavailable: 0` means the old pods keep
-serving while the new ones fail to pull — the rollout is degraded, the site is
-not down.
+**What this shows, precisely:** on a **first** deployment there is no older
+ReplicaSet, so both pods fail to pull and `Ready` is 0 — the rollout is
+`Progressing`, and nothing is serving. Your output will say `# revision:1` with
+the ReplicaSet marked `stable`, because there is nothing to compare it to.
+
+**The protection appears from revision 2 onward.** Once a working revision
+exists, `maxUnavailable: 0` keeps its pods running while the new ones fail to
+pull: the rollout goes `Degraded`, the site stays up. That is the interview
+answer, and you see it in step 8 where an aborted canary scales to zero while
+stable stays at two.
 
 ## 5. Reset to a working image
 

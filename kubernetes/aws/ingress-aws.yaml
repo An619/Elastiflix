@@ -1,20 +1,57 @@
+# Public-entry Ingress for EKS.
+#
+# Three ingress definitions exist in this repository and only one is wired to
+# anything:
+#
+#   kubernetes/application/ingress.yaml   ingressClassName: nginx, hosts
+#                                         elastiflix.local / api.elastiflix.local
+#                                         -> synced by the elastiflix Application
+#   kubernetes/aws/ingress-aws.yaml       this file: an ALB that needs no host
+#
+# Audit finding A2 called this directory "orphaned: no Application path, no
+# kubectl apply, no doc reference". The object was also broken in three ways:
+# it shadowed the nginx app-ingress by reusing that name, it had no
+# healthcheck, and it defaulted to internet-facing. Those are fixed above and
+# below. It stays outside Argo CD because the ALB hostname is
+# created by AWS and unknown until the controller reconciles, so it is applied
+# after the cluster is up:
+#
+#   kubectl apply -f kubernetes/aws/ingress-aws.yaml
+#   kubectl -n elastiflix get ingress app-ingress-public \
+#     -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+#
+# Renamed from app-ingress to app-ingress-public. Two Ingress objects cannot
+# share a name in a namespace, and the synced nginx Ingress already owns
+# app-ingress: applying this file over it replaced the working ingress with
+# an ALB one, so the object that existed depended on which was applied last.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: app-ingress
+  name: app-ingress-public
   namespace: elastiflix
   annotations:
-    alb.ingress.kubernetes.io/scheme: internet-facing
+    # Internal by default. Flip to internet-facing only for the length of a
+    # demo, and delete the object afterwards: an ALB is billed hourly and
+    # survives `terraform destroy` because Terraform never created it.
+    alb.ingress.kubernetes.io/scheme: internal
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    # The frontend serves index.html at /, so a 200 there is a real health
+    # signal. Pointing this at /api would report 404 for a working pod.
     alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "15"
+    alb.ingress.kubernetes.io/success-codes: "200"
 spec:
   ingressClassName: alb
   rules:
+    # No host: - the ALB answers on its own generated DNS name, which is not
+    # known when this file is written. Every request that reaches the ALB is
+    # routed, which is the intent for a temporary environment.
     - http:
         paths:
-          # /api MUST come before / — ALB evaluates rules in order and
-          # Prefix "/" would otherwise match every request, shadowing /api.
+          # /api MUST come before /. ALB evaluates rules in order, and a
+          # Prefix "/" rule would otherwise shadow every /api request and send
+          # API calls to the frontend's static server.
           - path: /api
             pathType: Prefix
             backend:

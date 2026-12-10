@@ -712,6 +712,52 @@ exists. `kubectl get ingress -A` will show **no ALB ingress** unless you applied
 
 ---
 
+## 8b. Teardown — do this before you close the laptop
+
+**Run these in order.** `terraform destroy` removes what Terraform created. It
+does **not** remove what Kubernetes created *after* Terraform finished, and an
+AWS Load Balancer is the expensive one: roughly **$0.023/hour plus LCU charges**
+for as long as it exists. It keeps existing after the cluster that owns it is
+gone, and every later `terraform apply` fails with "Duplicate load balancer".
+
+```bash
+# 1. Load balancers first. This deletes the ALB and its security groups.
+kubectl delete ingress --all -A
+kubectl get svc -A --field-selector spec.type=LoadBalancer   # expect: no items
+
+# 2. Then the cluster.
+terraform -chdir=terraform destroy -var-file=terraform/dev.tfvars
+
+# 3. Prove it is gone. `destroy` finishing is not the same as nothing billing.
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
+aws eks list-clusters --query 'clusters' --output text
+aws ec2 describe-volumes --filters Name=status,Values=available \
+  --query 'Volumes[].VolumeId' --output text
+```
+
+**Expected:** no load balancers, no clusters, no `available` volumes.
+
+**The EBS check matters on its own.** `terraform destroy` deletes a node group
+before the volumes its pods claimed are always released. A leftover gp3 volume
+is **$0.08/GB-month** and invisible unless you look:
+
+```bash
+# anything left behind has no attachment
+aws ec2 describe-volumes --filters Name=status,Values=available \
+  --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+```
+
+**Billing is not instant.** Cost Explorer settles over 24 hours, so a `$0.00`
+today does not prove the teardown worked. Use the three `describe` commands
+above as the source of truth.
+
+**If the ALB survives:** `terraform destroy` fails with **"Duplicate load
+balancer"** on the next apply, because the controller's ALB is still there and
+Terraform is not the thing that made it. Delete the Ingress objects from step 1
+and wait for the controller to reconcile before re-applying.
+
+---
+
 ## 9. Scorecard — fill this in as you go
 
 | Phase | Check | Minikube | EKS |

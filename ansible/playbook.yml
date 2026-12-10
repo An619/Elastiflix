@@ -1,26 +1,230 @@
 - name: Bootstrap EKS Cluster
   hosts: localhost
+  connection: local
+  gather_facts: false
+
+  # Mirrors bootstrap.sh, minus everything that only makes sense on a local
+  # single-node cluster. Both scripts provision the same *cluster-wide*
+  # platform; only the first block differs, because Minikube bakes those in.
+  #
+  #   bootstrap.sh                   this playbook
+  #   minikube start --cni=calico    (VPC CNI with ENABLE_NETWORK_POLICY)
+  #   minikube addons enable ingress (AWS Load Balancer Controller)
+  #   minikube addons enable metrics-server (EKS addon)
+  #   Argo CD                        Argo CD
+  #   Argo Rollouts                  Argo Rollouts
+  #   Falco                          Falco
+  #   SealedSecrets                  (not installed - see "SealedSecrets" below)
+  #   local Secrets                  External Secrets Operator + Secrets Manager
+  #   AppProjects + Applications     AppProjects + Applications
+  #
+  # Run from the repository root, after `terraform apply`, with a kubeconfig
+  # that points at the cluster:
+  #
+  #   CLUSTER=$(terraform -chdir=terraform output -raw eks_cluster_name)
+  #   aws eks update-kubeconfig --region us-east-2 --name "$CLUSTER"
+  #   ansible-playbook ansible/playbook.yml
+  #
+  # Every chart below is pinned. The previous version pinned nothing, so the
+  # same playbook installed different software on different days, and the
+  # AWS Load Balancer Controller could move past the v2.7.2 IAM policy that
+  # terraform/alb.tf vendors (audit finding A3).
+  vars:
+    repo_root: "{{ playbook_dir }}/.."
+    # Cluster identity comes from Terraform, never from a literal here. The
+    # previous version hard-coded "elastiflix-eks", which silently produced a
+    # controller with no valid IRSA role if cluster_name was ever changed.
+    cluster_name: "{{ lookup('env', 'EKS_CLUSTER_NAME') | default('elastiflix-eks', true) }}"
+    aws_region: "{{ lookup('env', 'AWS_REGION') | default('us-east-2', true) }}"
+    aws_account_id: "{{ lookup('env', 'AWS_ACCOUNT_ID') }}"
+
+    # Chart versions. `--version` on the command line, not a moving branch.
+    argocd_chart_version: "10.20.6"        # app v3.6.4
+    eso_chart_version: "2.15.0"            # app v2.15.0
+    rollouts_chart_version: "2.43.12"      # app v1.10.2 - matches ARGO_ROLLOUTS_VERSION in bootstrap.sh
+    alb_chart_version: "1.7.2"             # app v2.7.2 - matches policies/aws-load-balancer-controller-v2.7.2.json
+    falco_chart_version: "9.2.2"           # matches FALCO_CHART_VERSION in bootstrap.sh
+    ingress_nginx_chart_version: "4.15.1"  # app v1.15.1
+
   tasks:
-    - name: Add Helm Repos
-      command: "helm repo add {{ item.name }} {{ item.url }}"
+    - name: Fail early if the AWS account id is absent
+      assert:
+        that: aws_account_id | length > 0
+        fail_msg: >-
+          AWS_ACCOUNT_ID is not set. The ALB and External Secrets roles are
+          addressed by ARN, and an empty account id produces a ServiceAccount
+          annotation that looks right and authorises nothing: the controller
+          then crash-loops with "AccessDenied" rather than "no role".
+          Run: export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+            # NOSONAR - printed guidance, not a credential
+        quiet: true
+
+    - name: Confirm the kubeconfig points at the expected cluster
+      command: kubectl config current-context
+      register: kube_ctx
+      changed_when: false
+
+    - name: Refuse to bootstrap the wrong cluster
+      assert:
+        that: cluster_name in kube_ctx.stdout
+        fail_msg: >-
+          kubeconfig context is '{{ kube_ctx.stdout }}', which does not contain
+          '{{ cluster_name }}'. Run: aws eks update-kubeconfig --name {{ cluster_name }}
+          --region {{ aws_region }}
+        quiet: true
+
+    # ---------------------------------------------------------------------
+    # Secrets Manager - AWS API only, no cluster access needed
+    # ---------------------------------------------------------------------
+    # ESO copies values *from* Secrets Manager. If the source secret is absent,
+    # the ExternalSecret reports SecretSyncedError and creates nothing - the
+    # failure appears only as a pod stuck in ContainerCreating, with every
+    # Argo Application still reporting Synced.
+    #
+    # These tasks come before every kubectl task on purpose: with a private
+    # endpoint the Kubernetes API is unreachable from here but the AWS API is
+    # not, so the half that works is done first.
+    #
+    # Created only when missing, so a re-run never rotates a password out from
+    # under a running database.
+    - name: Check for the database secrets in Secrets Manager
+      command: >-
+        aws secretsmanager describe-secret --region {{ aws_region }}
+        --secret-id {{ item }}
+      register: sm_secret
+      failed_when: false
+      changed_when: false
+      loop:
+        - elastiflix/redis
+        - elastiflix/rabbitmq
+
+    # `no_log: true` keeps both passwords out of the console. `to_json` is what
+    # the ExternalSecrets expect: they read `.property` redis-password and
+    # rabbitmq-password out of a JSON document, so a bare string here would
+    # produce an ExternalSecret that syncs an empty value.
+    - name: Create the database secrets if absent, with generated passwords
+      command: >-
+        aws secretsmanager create-secret --region {{ aws_region }}
+        --name {{ item.item }} --secret-string {{ item.value | to_json | quote }}
+      loop:
+        - item: elastiflix/redis
+          index: 0
+          value:
+            redis-password: "{{ lookup('password', '/dev/null length=32 chars=ascii_letters,digits') }}"
+        - item: elastiflix/rabbitmq
+          index: 1
+          value:
+            rabbitmq-password: "{{ lookup('password', '/dev/null length=32 chars=ascii_letters,digits') }}"
+      when: sm_secret.results[item.index].rc != 0
+      no_log: true
+
+    - name: Keep the passwords out of the task output
+      debug:
+        msg: "created {{ item.item }} (password not shown)"
+      loop:
+        - item: elastiflix/redis
+          index: 0
+        - item: elastiflix/rabbitmq
+          index: 1
+      when: sm_secret.results[item.index].rc != 0
+
+    # ---------------------------------------------------------------------
+    # Helm repositories
+    # ---------------------------------------------------------------------
+    # --force-update rather than a "already exists" string match: helm prints
+    # that message to stdout, so testing stderr never fired and the task
+    # reported "changed" on every run while doing nothing.
+    - name: Add Helm repos
+      command: "helm repo add {{ item.name }} {{ item.url }} --force-update"
       loop:
         - { name: "argo", url: "https://argoproj.github.io/argo-helm" }
-        - {
-            name: "external-secrets",
-            url: "https://charts.external-secrets.io",
-          }
+        - { name: "external-secrets", url: "https://charts.external-secrets.io" }
         - { name: "eks", url: "https://aws.github.io/eks-charts" }
+        - { name: "falcosecurity", url: "https://falcosecurity.github.io/charts" }
+        - { name: "ingress-nginx", url: "https://kubernetes.github.io/ingress-nginx" }
+      changed_when: true
 
+    - name: Update Helm repos
+      command: helm repo update
+
+    # ---------------------------------------------------------------------
+    # Argo CD
+    # ---------------------------------------------------------------------
     - name: Install Argo CD
-      command: helm upgrade --install argocd argo/argo-cd --namespace argocd --create-namespace
+      command: >-
+        helm upgrade --install argocd argo/argo-cd
+        --namespace argocd --create-namespace
+        --version {{ argocd_chart_version }}
+        --wait --timeout 10m
 
+    # bootstrap.sh sets server.insecure for Minikube because there is no TLS
+    # in front of it there. On EKS the ALB terminates TLS, so the same patch
+    # here would be a downgrade, not a convenience. Deliberately absent.
+
+    # Argo CD's Application controller renders plain YAML, but Rollouts,
+    # kustomize and helm sources appear in manifests. The controller is
+    # installed by the chart; nothing to do beyond noting it.
+
+    # ---------------------------------------------------------------------
+    # ingress-nginx
+    # ---------------------------------------------------------------------
+    # Minikube gets this from `minikube addons enable ingress`. EKS does not,
+    # and every Ingress manifest in this repository - application, elastic-stack,
+    # monitoring, argocd - declares `ingressClassName: nginx`. Without the
+    # controller those objects are created, report a status, and route nothing:
+    # the ALB serves its own default 404 and every hostname in the repo points
+    # at a class with no implementation.
+    #
+    # LoadBalancer service, so the AWS Load Balancer Controller (installed
+    # below) turns it into a real ALB. That ALB is billable from the moment it
+    # exists - one of the reasons the teardown in docs/runbooks runs
+    # `kubectl delete ingress` before `terraform destroy`.
+    - name: Install ingress-nginx
+      command: >-
+        helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx
+        --namespace ingress-nginx --create-namespace
+        --version {{ ingress_nginx_chart_version }}
+        --wait --timeout 10m
+
+    # ---------------------------------------------------------------------
+    # Argo Rollouts - the canary the demo depends on
+    # ---------------------------------------------------------------------
+    - name: Install Argo Rollouts
+      command: >-
+        helm upgrade --install argo-rollouts argo/argo-rollouts
+        --namespace argo-rollouts --create-namespace
+        --version {{ rollouts_chart_version }}
+        --wait --timeout 10m
+
+    # ---------------------------------------------------------------------
+    # External Secrets Operator
+    # ---------------------------------------------------------------------
     - name: Install External Secrets Operator
-      command: helm upgrade --install external-secrets external-secrets/external-secrets --namespace external-secrets --create-namespace
+      command: >-
+        helm upgrade --install external-secrets external-secrets/external-secrets
+        --namespace external-secrets --create-namespace
+        --version {{ eso_chart_version }}
+        --wait --timeout 10m
 
-    # The ALB controller is installed with serviceAccount.create=false so
-    # it uses the IRSA-annotated ServiceAccount created below (role
-    # provisioned by terraform/alb.tf). Without this SA the controller
-    # pods crash-loop with "serviceaccount not found".
+    # The ClusterSecretStore in kubernetes/aws/eso.yaml authenticates as the
+    # ServiceAccount named in terraform/eks.tf:
+    #   namespace_service_accounts = ["external-secrets:external-secrets"]
+    # The chart names it "external-secrets" by default, but renaming the
+    # release would rename the SA and break the IRSA trust policy silently -
+    # the store then reports "could not get secret" with no mention of IAM.
+    - name: Annotate the External Secrets ServiceAccount with its IRSA role
+      command: >-
+        kubectl annotate serviceaccount external-secrets
+        --namespace external-secrets
+        eks.amazonaws.com/role-arn=arn:aws:iam::{{ aws_account_id }}:role/{{ cluster_name }}-eso-role
+        --overwrite
+
+    # ---------------------------------------------------------------------
+    # AWS Load Balancer Controller
+    # ---------------------------------------------------------------------
+    # serviceAccount.create=false so it uses the IRSA-annotated ServiceAccount
+    # created below (role provisioned by terraform/alb.tf). Without this the
+    # controller pods crash-loop with "serviceaccount not found".
     - name: Create ALB controller ServiceAccount (IRSA)
       command: >-
         kubectl create serviceaccount aws-load-balancer-controller
@@ -31,14 +235,118 @@
       command: >-
         kubectl annotate serviceaccount aws-load-balancer-controller
         --namespace kube-system
-        eks.amazonaws.com/role-arn=arn:aws:iam::{{ lookup('env', 'AWS_ACCOUNT_ID') }}:role/elastiflix-alb-role
+        eks.amazonaws.com/role-arn=arn:aws:iam::{{ aws_account_id }}:role/{{ cluster_name }}-alb-role
         --overwrite
-      when: lookup('env', 'AWS_ACCOUNT_ID') is defined and lookup('env', 'AWS_ACCOUNT_ID') != ''
 
     - name: Install AWS Load Balancer Controller
-      command: >
+      command: >-
         helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller
         --namespace kube-system
-        --set clusterName=elastiflix-eks
+        --version {{ alb_chart_version }}
+        --set clusterName={{ cluster_name }}
+        --set region={{ aws_region }}
         --set serviceAccount.create=false
         --set serviceAccount.name=aws-load-balancer-controller
+        --wait --timeout 10m
+
+    # ---------------------------------------------------------------------
+    # Falco
+    # ---------------------------------------------------------------------
+    # bootstrap.sh installs Falco with driver.kind=modern_ebpf. That does not
+    # carry over: managed nodes run Bottlerocket or Amazon Linux 2023, neither
+    # of which lets the chart load a module the way Minikube's kernel does.
+    # The chart's default driver (kmod, auto-detected) is what actually starts
+    # here; forcing modern_ebpf produces pods that never become ready.
+    - name: Install Falco
+      command: >-
+        helm upgrade --install falco falcosecurity/falco
+        --namespace falco --create-namespace
+        --version {{ falco_chart_version }}
+        --set tty=true
+        --wait --timeout 10m
+
+    # ---------------------------------------------------------------------
+    # SealedSecrets - deliberately NOT installed on EKS
+    # ---------------------------------------------------------------------
+    # bootstrap.sh applies the SealedSecrets controller only to have somewhere
+    # for the repo's SealedSecret objects to land, and then works around it
+    # because those ciphertexts were sealed against a different cluster's key.
+    # EKS has Secrets Manager and the ESO IRSA role above, so ESO is the
+    # supported path. Installing both would give two controllers competing for
+    # the same Secrets, and the winner is whichever reconciles last.
+
+    # ---------------------------------------------------------------------
+    # GitOps: projects, namespaces, Applications
+    # ---------------------------------------------------------------------
+    # This block is why the playbook exists. Without it the cluster runs Argo
+    # CD with zero Applications: every pod is healthy and nothing is deployed.
+    - name: Apply namespaces with their Pod Security labels
+      command: kubectl apply -f {{ repo_root }}/kubernetes/namespaces/namespaces.yaml
+
+    # Both AppProjects. The `monitoring` Application targets project
+    # monitoring-stack, and Argo CD rejects an Application whose project does
+    # not exist - it surfaces as InvalidSpecError, not as "project missing".
+    - name: Apply AppProjects
+      command: kubectl apply -f {{ repo_root }}/kubernetes/{{ item }}
+      loop:
+        - argocd-project.yaml
+        - argocd-project-monitoring.yaml
+
+    # Ordering matters for the first sync: `namespaces` creates the namespaces
+    # the workload Applications deploy into. Argo CD tolerates the others
+    # syncing first, but the failure appears as a burst of "namespace not
+    # found" retries that look like a broken repo.
+    - name: Apply the namespaces Application first
+      command: kubectl apply -f {{ repo_root }}/kubernetes/argocd-namespaces.yaml
+
+    - name: Wait for the namespaces Application to sync
+      command: >-
+        kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced
+        application/namespaces --timeout=180s
+
+    # ESO needs the namespaces from the Application above before it can write
+    # a Secret into any of them.
+    - name: Apply the ESO ClusterSecretStore and ExternalSecrets
+      command: kubectl apply -f {{ repo_root }}/kubernetes/aws/eso.yaml
+
+    # Why this is not left to `kubectl apply` by hand: kubernetes/infra mounts
+    # redis-secret and rabbitmq-secret, and no Secret manifest exists anywhere
+    # in Git. On Minikube bootstrap.sh creates them locally; on EKS they can
+    # only come from ESO. Nothing applied kubernetes/aws/eso.yaml before, so
+    # the mounts had no object to bind to and both pods sat in
+    # ContainerCreating while every Argo Application reported Synced.
+    - name: Wait for redis-secret and rabbitmq-secret to exist
+      command: kubectl -n infra get secret {{ item }}
+      register: secret_wait
+      until: secret_wait.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+      loop:
+        - redis-secret
+        - rabbitmq-secret
+
+    - name: Apply the remaining Applications
+      command: kubectl apply -f {{ repo_root }}/kubernetes/{{ item }}
+      loop:
+        - argocd-app.yaml
+        - argocd-infra.yaml
+        - argocd-elk.yaml
+        - argocd-monitoring.yaml
+        - argocd-monitoring-objects.yaml
+        # The Ingress is deliberately last: the AWS Load Balancer Controller
+        # turns it into a real ALB, which is billable and takes ~2 minutes.
+        # See kubernetes/aws/ for the ALB Ingress - audit finding A2.
+        - argocd-ingress.yaml
+
+    # ---------------------------------------------------------------------
+    # Report, do not assume
+    # ---------------------------------------------------------------------
+    - name: List the Applications
+      command: kubectl -n argocd get applications -o wide
+      register: apps
+      changed_when: false
+
+    - name: Show the Applications
+      debug:
+        msg: "{{ apps.stdout_lines }}"

@@ -34,10 +34,15 @@ module "vpc" {
   }
 }
 
+# The bastion exists only as an administrative path to a private API
+# endpoint. When the endpoint is public it is a t3.micro (~$8/month) that
+# nothing uses, so it is off by default and enabled alongside the private
+# path it exists to serve.
 module "bastion" {
   source = "./modules/bastion"
+  count  = var.enable_bastion ? 1 : 0
 
-  vpc_id       = module.vpc.vpc_id
+  vpc_id = module.vpc.vpc_id
   # Private subnet: SSM reaches AWS APIs via the NAT gateway - the
   # bastion never needs a public IP (satisfies Checkov CKV_AWS_88).
   subnet_id    = module.vpc.private_subnets[0]
@@ -62,16 +67,18 @@ module "eks" {
   cluster_endpoint_public_access       = length(var.cluster_endpoint_public_access_cidrs) > 0
   cluster_endpoint_public_access_cidrs = var.cluster_endpoint_public_access_cidrs
 
-  cluster_security_group_additional_rules = {
+  # Only when the bastion exists. Referencing module.bastion[0] unconditionally
+  # fails the plan with "invalid index" as soon as the bastion is disabled.
+  cluster_security_group_additional_rules = var.enable_bastion ? {
     bastion_https = {
       description              = "Allow the private SSM bastion to reach the EKS API"
       protocol                 = "tcp"
       from_port                = 443
       to_port                  = 443
       type                     = "ingress"
-      source_security_group_id = module.bastion.security_group_id
+      source_security_group_id = module.bastion[0].security_group_id
     }
-  }
+  } : {}
 
   # Enable IAM roles for service accounts (IRSA)
   enable_irsa = true

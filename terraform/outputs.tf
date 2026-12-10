@@ -1,6 +1,10 @@
 output "bastion_ssm_command" {
-  description = "Command to start an SSM session with the bastion host"
-  value       = "aws ssm start-session --target ${module.bastion.instance_id} --region ${var.aws_region}"
+  description = "Command to start an SSM session with the bastion host, or empty when enable_bastion = false"
+  # module.bastion now has count = 0 when a public endpoint replaces it, so a
+  # bare module.bastion.instance_id fails the plan with "invalid index".
+  value = var.enable_bastion ? (
+    "aws ssm start-session --target ${module.bastion[0].instance_id} --region ${var.aws_region}"
+  ) : ""
 }
 
 output "configure_kubectl" {

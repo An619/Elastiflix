@@ -247,8 +247,10 @@ give it another minute before suspecting anything.
 This is the demo move. You are watching the weights move, not the status.
 
 ```bash
-# Trigger a new revision by changing any pod-template field
-kubectl -n elastiflix set env rollout/frontend REHEARSAL=v1
+# Trigger a new revision by changing the pod template. An annotation is the
+# least invasive field that still counts as a template change.
+kubectl -n elastiflix patch rollout frontend --type merge \
+  -p '{"spec":{"template":{"metadata":{"annotations":{"rehearsal":"v1"}}}}}'
 
 # Watch the steps advance: 10% -> 25% -> 50% -> 100%
 kubectl argo rollouts get rollout frontend -n elastiflix --watch
@@ -272,7 +274,8 @@ you are watching the same mechanism without the metrics.
 Restart the rollout and kill it while it is paused at 25%:
 
 ```bash
-kubectl -n elastiflix set env rollout/frontend REHEARSAL=v2
+kubectl -n elastiflix patch rollout frontend --type merge \
+  -p '{"spec":{"template":{"metadata":{"annotations":{"rehearsal":"v2"}}}}}'
 kubectl argo rollouts get rollout frontend -n elastiflix --watch
 ```
 

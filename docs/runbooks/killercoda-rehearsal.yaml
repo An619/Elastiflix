@@ -66,9 +66,14 @@ spec:
             requests:
               cpu: 10m
               memory: 16Mi
+              # kubernetes:S6870 asks for ephemeral-storage on the CONTAINER,
+              # not on the emptyDir. Bounding the volume alone leaves the
+              # container unbounded and the rule still fires.
+              ephemeral-storage: 64Mi
             limits:
               cpu: 100m
               memory: 64Mi
+              ephemeral-storage: 128Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -102,9 +102,9 @@ Read these two values now so they are not a surprise later.
 grep -n "cluster_version\|instance_types" terraform/variables.tf terraform/main.tf
 ```
 
-✅ **Expected:** `default = "1.35"` and `instance_types = ["t3.large"]`.
+✅ **Expected:** `default = "1.35"` and `instance_types = ["m7i-flex.large"]`.
 
-⚠️ **Why these values:** both were wrong and both would have ruined the day.
+⚠️ **Why these values:** both were wrong and both did ruin a run.
 
 - `cluster_version` was `1.30`. Its extended support ended **2026-07-23**, and
   EKS refuses to create a cluster on a version past end of extended support.
@@ -113,7 +113,35 @@ grep -n "cluster_version\|instance_types" terraform/variables.tf terraform/main.
   $0.10.
 - Nodes were `t3.medium` × 2 ≈ **6.4 GiB allocatable**, against a stack that
   requests ≈ **6.8 GiB**. Pods would have sat `Pending`, or a node would have
-  OOM-killed whatever the kubelet picked. `t3.large` × 2 ≈ 13 GiB.
+  OOM-killed whatever the kubelet picked.
+
+**Instance type is constrained by the account plan, not just by memory.** A
+Free-plan AWS account refuses every type AWS does not mark free-tier-eligible:
+
+```
+AsgInstanceLaunchFailures: Could not launch On-Demand Instances.
+InvalidParameterCombination - The specified instance type is not eligible for
+Free Tier.
+```
+
+`t3.large` is **not** eligible. Check your own account before choosing — this is
+the authoritative answer, not a table in a document:
+
+```bash
+aws ec2 describe-instance-types --region us-east-2 \
+  --filters Name=free-tier-eligible,Values=true \
+  --query 'InstanceTypes[].[InstanceType,VCpuInfo.DefaultVCpus,MemoryInfo.SizeInMiB]' \
+  --output table
+```
+
+In `us-east-2` that returned `c7i-flex.large` (2/4 GiB), `m7i-flex.large`
+(2/8 GiB), `t3.micro`, `t3.small`, `t4g.micro`, `t4g.small`, `t8i.micro`,
+`t8i.small`, `t9g.micro`, `t9g.small`. **Only `m7i-flex.large` has enough memory
+for this stack** — two of them give ≈ 13 GiB allocatable. `c7i-flex.large` at
+4 GiB per node is not enough for 6.8 GiB of requests.
+
+On a **paid** plan the constraint disappears and `t3.large` is fine and cheaper.
+Edit `instance_types` only after re-running the command above.
 
 Verify the support calendar is still accurate before relying on it:
 
@@ -264,7 +292,7 @@ terraform -chdir=terraform plan -var-file=dev.tfvars -out=eks.tfplan
 **Read the plan before applying.** Two things to confirm:
 
 - `aws_eks_cluster` shows `version = "1.35"`
-- the node group shows `instance_types = ["t3.large"]`
+- the node group shows `instance_types = ["m7i-flex.large"]`
 
 ```bash
 terraform -chdir=terraform apply eks.tfplan
@@ -301,7 +329,7 @@ kubectl get nodes -o custom-columns=\
 NAME:.metadata.name,CPU:.status.allocatable.cpu,MEM:.status.allocatable.memory
 ```
 
-✅ **Expected:** ~`1930m` CPU and ~`7.2Gi` memory **per node** on `t3.large`.
+✅ **Expected:** ~`1930m` CPU and ~`7.2Gi` memory **per node** on `m7i-flex.large`. On a `c7i-flex.large` it is ~`4Gi` and the stack will not fit.
 
 ⚠️ If memory shows ~`3.4Gi`, you are still on `t3.medium` and the stack will not
 fit. Stop and fix §0.5 before going further — this is much cheaper to fix now

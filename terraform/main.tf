@@ -94,9 +94,32 @@ module "eks" {
       most_recent = true
     }
     vpc-cni = {
-      before_compute       = true
-      most_recent          = true
-      configuration_values = jsonencode({ env = { ENABLE_NETWORK_POLICY = "true" } })
+      before_compute = true
+      most_recent    = true
+      # `enableNetworkPolicy` - top level, camelCase, and the value is the
+      # STRING "true", not a boolean. A boolean is rejected.
+      #
+      # The previous value was `{ env = { ENABLE_NETWORK_POLICY = "true" } }`,
+      # which fails with:
+      #   ConfigurationValue provided in request is not supported: Json schema
+      #   validation failed with error: [$.env.ENABLE_NETWORK_POLICY: is not
+      #   defined in the schema and the schema does not allow additional
+      #   properties]
+      #
+      # The env var name existed on older CNI builds and was never part of the
+      # managed add-on's JSON schema. The correct property has been the
+      # documented one all along - `aws eks update-addon --configuration-values
+      # '{"enableNetworkPolicy":"true"}'`.
+      #
+      # This is also the flag that makes the NetworkPolicies in
+      # kubernetes/*/network-policy.yaml actually block traffic. Without it they
+      # are accepted by the API and enforced by nothing - no error, no warning.
+      #
+      # Default mode is "standard": traffic is allowed until a policy selects
+      # the pod. Do NOT set NETWORK_POLICY_ENFORCING_MODE=strict here - strict
+      # starts every pod in default-deny, and without an explicit DNS allow rule
+      # nothing in this stack can resolve a hostname.
+      configuration_values = jsonencode({ enableNetworkPolicy = "true" })
     }
   }
 
@@ -105,21 +128,37 @@ module "eks" {
     main = {
       name = "main-node-group"
 
-      # t3.large, not t3.medium. Two t3.medium nodes give roughly 6.4 GiB of
-      # allocatable memory, and the full stack requests about 6.8 GiB:
+      # m7i-flex.large, for two independent reasons.
       #
-      #   Argo CD                        ~1.2 GiB
-      #   monitoring (Prometheus etc.)   ~2.4 GiB
-      #   elastic-stack                  ~1.9 GiB
-      #   infra + application            ~0.9 GiB
-      #   ingress-nginx, falco, rollouts ~0.6 GiB
+      # 1. Free-tier eligibility. This AWS account is on the Free plan, which
+      #    refuses to launch any instance type AWS does not mark
+      #    free-tier-eligible. t3.large is not on that list, and the node group
+      #    failed with:
+      #      AsgInstanceLaunchFailures: Could not launch On-Demand Instances.
+      #      InvalidParameterCombination - The specified instance type is not
+      #      eligible for Free Tier.
+      #    The eligible x86 types in us-east-2, per
+      #      aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true
+      #    are c7i-flex.large (2 vCPU / 4 GiB), m7i-flex.large (2 vCPU / 8 GiB),
+      #    t3.micro, t3.small and their i/g variants. Nothing else.
       #
-      # That is over capacity on paper before Elasticsearch's 2 GiB heap and
-      # Prometheus's 1.5 GiB limit are taken into account, and the failure mode
-      # is pods stuck Pending or a node OOM-killing whatever the kubelet picks.
-      # Two t3.large nodes give roughly 13 GiB and cost about $0.083/hr more
-      # per node.
-      instance_types = ["t3.large"] # 2 vCPU, 8GB RAM
+      # 2. Memory. The full stack requests about 6.8 GiB:
+      #
+      #      Argo CD                        ~1.2 GiB
+      #      monitoring (Prometheus etc.)   ~2.4 GiB
+      #      elastic-stack                  ~1.9 GiB
+      #      infra + application            ~0.9 GiB
+      #      ingress-nginx, falco, rollouts ~0.6 GiB
+      #
+      #    c7i-flex.large tops out at 4 GiB per node - two of those cannot hold
+      #    it, and two t3.small (2 GiB each) are far short. m7i-flex.large is
+      #    the only eligible type with enough memory: two nodes give roughly
+      #    13 GiB allocatable.
+      #
+      # Consequence for the runbook: the capacity check expects ~7.2Gi per node.
+      # A free-tier account with a different eligible list may need a different
+      # type - re-run describe-instance-types rather than editing this blind.
+      instance_types = ["m7i-flex.large"] # 2 vCPU, 8 GiB, free-tier eligible
       min_size       = 1
       max_size       = 3
       desired_size   = 2

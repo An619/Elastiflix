@@ -36,3 +36,24 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=false
+    # This Application deliberately retries. It creates ServiceMonitors and
+    # PrometheusRules, which live in monitoring.coreos.com - an API group that
+    # only exists once kube-prometheus-stack has installed its CRDs. On the
+    # first sync after a fresh cluster the group may not be there yet, and
+    # Argo CD's default is 5 attempts with no backoff limit, after which the
+    # Application reports "Sync failed" and stops trying. It then sits at
+    # Missing until something asks it to sync again.
+    #
+    # Auto-sync does not re-trigger on its own here: the Git revision has not
+    # changed, so there is nothing new to detect. The retry block is what
+    # actually closes that gap.
+    #
+    # This was the state on 2026-12-13 for a different reason - skipCrds meant
+    # the CRDs were never going to appear - but with that flag gone the only
+    # remaining obstacle is timing, and this handles timing.
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

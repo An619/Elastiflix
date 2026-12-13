@@ -344,8 +344,113 @@ kubectl -n argocd patch application monitoring-objects --type=merge \
   -p '{"operation":{"sync":{}}}' >/dev/null 2>&1 || true
 ok "monitoring-objects refresh requested"
 
-# The Ingress is deliberately last: the AWS Load Balancer Controller turns it
-# into a real ALB, which is billable from that moment and takes ~2 minutes.
+# ---------------------------------------------------------------------------
+# Wait for the workload tier to actually run
+# ---------------------------------------------------------------------------
+# `Synced` is not `Healthy` and neither is `Running`. This step exists because
+# on 2026-12-13 every Application reported Synced and no stateful workload ever
+# started, and nothing in this script noticed. It repaired the cluster only if a
+# pod happened to be caught later, by hand, which it was not.
+#
+# This waits for the pods. It does not create anything and it cannot fix a
+# missing StorageClass - that is asserted above, before the Applications exist.
+say "Waiting for the stateful tier (up to 10 minutes)"
+for check in \
+  "infra:app=redis:redis" \
+  "infra:app=rabbitmq:rabbitmq" \
+  "elastic-stack:app=elasticsearch:elasticsearch"
+do
+  ns=${check%%:*}
+  rest=${check#*:}
+  selector=${rest%%:*}
+  label=${rest#*:}
+  ready=""
+  for attempt in $(seq 1 60); do
+    ready=$(kubectl -n "$ns" get pods -l "$selector" \
+      -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null \
+      | grep -c '^True$' || true)
+    if [ "${ready:-0}" -ge 1 ]; then
+      break
+    fi
+    if [ "$attempt" -eq 60 ]; then
+      printf '\n'
+      kubectl -n "$ns" get pods -l "$selector" || true
+      kubectl -n "$ns" get pvc || true
+      die "$label was not Ready after 10 minutes.
+       Read the event on its claim before reading anything else:
+       kubectl -n $ns describe pvc | sed -n '/Events:/,\$p'"
+    fi
+    sleep 10
+  done
+  ok "$label Ready"
+done
+
+# Elasticsearch answering means the frontend's search path has a backend behind
+# it. The rollout of the backend Deployment follows on its own once Redis is up;
+# its CrashLoopBackOff backoff can be up to 5 minutes, so it is restarted here
+# rather than waited out.
+say "Restarting backend now that its dependencies are up"
+kubectl -n elastiflix rollout restart deployment backend >/dev/null 2>&1 || true
+if kubectl -n elastiflix rollout status deployment backend --timeout=180s >/dev/null; then
+  ok "backend"
+else
+  die "backend did not become ready. Check:
+       kubectl -n elastiflix logs deployment/backend --tail=50
+       kubectl -n infra get externalsecret"
+fi
+
+say "Waiting for the remaining pods (up to 5 minutes)"
+for attempt in $(seq 1 30); do
+  unhappy=$(kubectl get pods -A --no-headers 2>/dev/null \
+    | awk '$4 != "Running" && $4 != "Completed" && $4 != "Succeeded"' \
+    | grep -v 'kube-system' || true)
+  if [ -z "$unhappy" ]; then
+    ok "all application pods Running"
+    break
+  fi
+  if [ "$attempt" -eq 30 ]; then
+    printf '\n'
+    printf '%s\n' "$unhappy"
+    die "pods above never reached Running. Describe the first one:
+       kubectl -n <namespace> describe pod <name> | sed -n '/Events:/,\$p'"
+  fi
+  sleep 10
+done
+
+say "Waiting for Argo CD to report Healthy (from the live cluster, not Git)"
+# SelfHeal will revert a kubectl patch, and Health is derived from the live
+# pods, so this converges on its own once the pods are Running. The refresh
+# only saves waiting for the next reconcile.
+for app in elastiflix infra-databases elastic-stack; do
+  kubectl -n argocd patch application "$app" --type=merge \
+    -p '{"operation":{"sync":{}}}' >/dev/null 2>&1 || true
+done
+for attempt in $(seq 1 36); do
+  unhealthy=$(kubectl -n argocd get applications \
+    -o jsonpath='{range .items[*]}{.metadata.name}={.status.health.status}{"\n"}{end}' 2>/dev/null \
+    | grep -v '=Healthy$' | grep -v '=Missing$' || true)
+  if [ -z "$unhealthy" ]; then
+    ok "elastiflix, infra-databases, elastic-stack all Healthy"
+    break
+  fi
+  if [ "$attempt" -eq 36 ]; then
+    printf '\n'
+    kubectl -n argocd get applications || true
+    die "Applications still not Healthy after 6 minutes. Argo CD reports the
+       resource; the cause is in its events:
+       kubectl -n argocd get application \${APP} \\
+         -o jsonpath='{range .status.resources[*]}{.kind}/{.name} {.health.status}{\"\\n\"}{end}' \\
+         | grep -v Healthy"
+  fi
+  sleep 10
+done
+
+# The Ingress is deliberately last, and now genuinely last: the AWS Load
+# Balancer Controller turns it into a real ALB that bills from the moment it
+# exists, so it is created only after the thing behind it is known to work.
+# Before this change it was created after the Applications were merely
+# registered, which on 2026-12-13 meant paying for an ALB in front of a
+# frontend whose search backend did not exist.
 say "Applying the ingress Application (this creates the billable ALB)"
 kubectl apply -f kubernetes/argocd-ingress.yaml >/dev/null
 ok "argocd-ingress.yaml"

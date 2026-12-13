@@ -103,8 +103,23 @@ module "eks" {
   # EKS Managed Node Group(s)
   eks_managed_node_groups = {
     main = {
-      name           = "main-node-group"
-      instance_types = ["t3.medium"] # 2 vCPU, 4GB RAM
+      name = "main-node-group"
+
+      # t3.large, not t3.medium. Two t3.medium nodes give roughly 6.4 GiB of
+      # allocatable memory, and the full stack requests about 6.8 GiB:
+      #
+      #   Argo CD                        ~1.2 GiB
+      #   monitoring (Prometheus etc.)   ~2.4 GiB
+      #   elastic-stack                  ~1.9 GiB
+      #   infra + application            ~0.9 GiB
+      #   ingress-nginx, falco, rollouts ~0.6 GiB
+      #
+      # That is over capacity on paper before Elasticsearch's 2 GiB heap and
+      # Prometheus's 1.5 GiB limit are taken into account, and the failure mode
+      # is pods stuck Pending or a node OOM-killing whatever the kubelet picks.
+      # Two t3.large nodes give roughly 13 GiB and cost about $0.083/hr more
+      # per node.
+      instance_types = ["t3.large"] # 2 vCPU, 8GB RAM
       min_size       = 1
       max_size       = 3
       desired_size   = 2

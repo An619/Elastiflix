@@ -37,6 +37,12 @@ spec:
       kind: ClusterRoleBinding
     - group: networking.k8s.io
       kind: IngressClass
+    # The default StorageClass, created by kubernetes/namespaces/. Without this
+    # entry the namespaces Application is rejected with
+    # "resource :storageclass is not permitted in project" and never syncs,
+    # which also stops it creating the namespaces everything else needs.
+    - group: storage.k8s.io
+      kind: StorageClass
   # Everything else must be namespaced.
   namespaceResourceBlacklist:
     - group: ""

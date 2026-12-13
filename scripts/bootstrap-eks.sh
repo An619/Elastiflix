@@ -97,8 +97,14 @@ ensure_secret() {
   # ASCII-only random, 32 chars. The ExternalSecrets read `.property`
   # redis-password / rabbitmq-password out of a JSON document, so a bare string
   # here would sync an empty value.
+  #
+  # `cut -c1-32`, NOT `head -c 32`. Under `set -o pipefail`, `tr | head` makes
+  # head exit first and tr die on SIGPIPE, so the pipeline returns 141, the
+  # assignment fails, and `set -e` aborts the whole script - silently, with no
+  # message, right after the "Ensuring database secrets exist" banner. cut reads
+  # to EOF and closes the pipe cleanly, so the pipeline returns 0.
   local password
-  password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)
+  password=$(head -c 200 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)
   aws secretsmanager create-secret \
     --region "$AWS_REGION" \
     --name "$name" \
@@ -143,13 +149,27 @@ helm upgrade --install argocd argo/argo-cd \
 ok "argocd"
 
 # Minikube gets ingress-nginx from `minikube addons enable ingress`. EKS does
-# not, and every Ingress in this repository declares ingressClassName: nginx.
-# Without the controller those objects are created, report a status, and route
-# nothing - the ALB serves its own 404.
+# not, and every nginx Ingress in this repository declares ingressClassName:
+# nginx. Without the controller those objects are created, report a status, and
+# route nothing - the ALB serves its own 404.
+#
+# controller.service.type is forced to ClusterIP. The chart's default is
+# LoadBalancer, and on EKS that asks the cloud provider for a classic ELB: a
+# second, billable load balancer that routes nothing the ALB does not already
+# route, and one an operator has to remember to delete. On 2026-12-13 it
+# survived `kubectl delete ingress --all -A` and was still serving after the
+# ALBs were gone:
+#
+#   ingress-nginx  ingress-nginx-controller  LoadBalancer  ...
+#   a252331316b9b42e08549fddd0a2d585-1167081042.us-east-2.elb.amazonaws.com
+#
+# Deleting an Ingress removes the ALB. It does not remove a Service's ELB, and
+# terraform destroy cannot either, because neither object is Terraform's.
 say "Installing ingress-nginx $INGRESS_NGINX_CHART_VERSION"
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --namespace ingress-nginx --create-namespace \
   --version "$INGRESS_NGINX_CHART_VERSION" \
+  --set controller.service.type=ClusterIP \
   --wait --timeout 10m >/dev/null
 ok "ingress-nginx"
 
@@ -240,6 +260,38 @@ kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
   application/namespaces --timeout=180s >/dev/null
 ok "namespaces Application Synced"
 
+# EKS ships the EBS CSI driver add-on (terraform/ebs-csi.tf) and no
+# StorageClass: creating one is the caller's job. Every PVC in kubernetes/infra
+# and the volumeClaimTemplates in kubernetes/elastic-stack omit storageClassName
+# and ask for the cluster default, so without this they sit Pending forever.
+#
+# Deliberately before the workload Applications are registered. The failure is
+# silent - a Pending PVC only logs FailedBinding once per retry - so asserting
+# here names the cause in the first two minutes instead of leaving it to be
+# diagnosed 40 minutes later as "the pods will not start".
+#
+# This object lives in kubernetes/aws/ rather than kubernetes/namespaces/
+# because it is EKS-only. Minikube already has a default class (`standard`) and
+# the default annotation is effectively a cluster-wide singleton, so a second
+# default would make every Minikube PVC request gp3 and go Pending there.
+say "Applying the default StorageClass"
+kubectl apply -f kubernetes/aws/storageclass.yaml >/dev/null
+# The CRD can lag the object by a moment on a fresh API server.
+for _ in $(seq 1 15); do
+  default_class=$(kubectl get storageclass \
+    -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$default_class" ] && break
+  sleep 2
+done
+if [ -z "$default_class" ]; then
+  die "no default StorageClass after applying kubernetes/aws/storageclass.yaml.
+       Redis, RabbitMQ and Elasticsearch will stay Pending with
+       \"no persistent volumes available for this claim and no storage class is set\".
+       Check the driver is up:
+       kubectl -n kube-system get pods -l app.kubernetes.io/name=aws-ebs-csi-driver"
+fi
+ok "default StorageClass: $default_class"
+
 # ESO needs those namespaces before it can write a Secret into any of them.
 say "Applying the ESO ClusterSecretStore and ExternalSecrets"
 kubectl apply -f kubernetes/aws/eso.yaml >/dev/null
@@ -277,8 +329,141 @@ do
   ok "$app"
 done
 
-# The Ingress is deliberately last: the AWS Load Balancer Controller turns it
-# into a real ALB, which is billable from that moment and takes ~2 minutes.
+# `monitoring-objects` syncs ServiceMonitors and PrometheusRules, which live in
+# monitoring.coreos.com. That API group only exists once the kube-prometheus-stack
+# release has installed its CRDs, and Argo CD may register this Application
+# before that happens. The symptom is not an error anyone reads - the Application
+# reports Missing / "Sync failed" once and then sits there for up to the default
+# 3-minute reconciliation interval. On 2026-12-13 it stayed Missing until the
+# cluster was destroyed, because skipCrds meant the CRDs were never installed at
+# all; now that the flag is gone it only needs to wait for them.
+say "Waiting for the monitoring.coreos.com CRDs"
+for attempt in $(seq 1 60); do
+  crd_count=$(kubectl get crd -o name 2>/dev/null | grep -c 'monitoring\.coreos\.com' || true)
+  if [ "${crd_count:-0}" -ge 10 ]; then
+    ok "monitoring CRDs ($crd_count)"
+    break
+  fi
+  if [ "$attempt" -eq 60 ]; then
+    die "monitoring.coreos.com CRDs never appeared (found ${crd_count:-0}, want 10).
+       monitoring-objects cannot sync without them and will report Missing.
+       Check the Helm release:
+       kubectl -n argocd get application monitoring -o yaml | grep -A10 status"
+  fi
+  sleep 10
+done
+# Ask Argo CD to re-evaluate now rather than at the next reconcile.
+kubectl -n argocd patch application monitoring-objects --type=merge \
+  -p '{"operation":{"sync":{}}}' >/dev/null 2>&1 || true
+ok "monitoring-objects refresh requested"
+
+# ---------------------------------------------------------------------------
+# Wait for the workload tier to actually run
+# ---------------------------------------------------------------------------
+# `Synced` is not `Healthy` and neither is `Running`. This step exists because
+# on 2026-12-13 every Application reported Synced and no stateful workload ever
+# started, and nothing in this script noticed. It repaired the cluster only if a
+# pod happened to be caught later, by hand, which it was not.
+#
+# This waits for the pods. It does not create anything and it cannot fix a
+# missing StorageClass - that is asserted above, before the Applications exist.
+say "Waiting for the stateful tier (up to 10 minutes)"
+for check in \
+  "infra:app=redis:redis" \
+  "infra:app=rabbitmq:rabbitmq" \
+  "elastic-stack:app=elasticsearch:elasticsearch"
+do
+  ns=${check%%:*}
+  rest=${check#*:}
+  selector=${rest%%:*}
+  label=${rest#*:}
+  ready=""
+  for attempt in $(seq 1 60); do
+    ready=$(kubectl -n "$ns" get pods -l "$selector" \
+      -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null \
+      | grep -c '^True$' || true)
+    if [ "${ready:-0}" -ge 1 ]; then
+      break
+    fi
+    if [ "$attempt" -eq 60 ]; then
+      printf '\n'
+      kubectl -n "$ns" get pods -l "$selector" || true
+      kubectl -n "$ns" get pvc || true
+      die "$label was not Ready after 10 minutes.
+       Read the event on its claim before reading anything else:
+       kubectl -n $ns describe pvc | sed -n '/Events:/,\$p'"
+    fi
+    sleep 10
+  done
+  ok "$label Ready"
+done
+
+# Elasticsearch answering means the frontend's search path has a backend behind
+# it. The rollout of the backend Deployment follows on its own once Redis is up;
+# its CrashLoopBackOff backoff can be up to 5 minutes, so it is restarted here
+# rather than waited out.
+say "Restarting backend now that its dependencies are up"
+kubectl -n elastiflix rollout restart deployment backend >/dev/null 2>&1 || true
+if kubectl -n elastiflix rollout status deployment backend --timeout=180s >/dev/null; then
+  ok "backend"
+else
+  die "backend did not become ready. Check:
+       kubectl -n elastiflix logs deployment/backend --tail=50
+       kubectl -n infra get externalsecret"
+fi
+
+say "Waiting for the remaining pods (up to 5 minutes)"
+for attempt in $(seq 1 30); do
+  unhappy=$(kubectl get pods -A --no-headers 2>/dev/null \
+    | awk '$4 != "Running" && $4 != "Completed" && $4 != "Succeeded"' \
+    | grep -v 'kube-system' || true)
+  if [ -z "$unhappy" ]; then
+    ok "all application pods Running"
+    break
+  fi
+  if [ "$attempt" -eq 30 ]; then
+    printf '\n'
+    printf '%s\n' "$unhappy"
+    die "pods above never reached Running. Describe the first one:
+       kubectl -n <namespace> describe pod <name> | sed -n '/Events:/,\$p'"
+  fi
+  sleep 10
+done
+
+say "Waiting for Argo CD to report Healthy (from the live cluster, not Git)"
+# SelfHeal will revert a kubectl patch, and Health is derived from the live
+# pods, so this converges on its own once the pods are Running. The refresh
+# only saves waiting for the next reconcile.
+for app in elastiflix infra-databases elastic-stack; do
+  kubectl -n argocd patch application "$app" --type=merge \
+    -p '{"operation":{"sync":{}}}' >/dev/null 2>&1 || true
+done
+for attempt in $(seq 1 36); do
+  unhealthy=$(kubectl -n argocd get applications \
+    -o jsonpath='{range .items[*]}{.metadata.name}={.status.health.status}{"\n"}{end}' 2>/dev/null \
+    | grep -v '=Healthy$' | grep -v '=Missing$' || true)
+  if [ -z "$unhealthy" ]; then
+    ok "elastiflix, infra-databases, elastic-stack all Healthy"
+    break
+  fi
+  if [ "$attempt" -eq 36 ]; then
+    printf '\n'
+    kubectl -n argocd get applications || true
+    die "Applications still not Healthy after 6 minutes. Argo CD reports the
+       resource; the cause is in its events:
+       kubectl -n argocd get application \${APP} \\
+         -o jsonpath='{range .status.resources[*]}{.kind}/{.name} {.health.status}{\"\\n\"}{end}' \\
+         | grep -v Healthy"
+  fi
+  sleep 10
+done
+
+# The Ingress is deliberately last, and now genuinely last: the AWS Load
+# Balancer Controller turns it into a real ALB that bills from the moment it
+# exists, so it is created only after the thing behind it is known to work.
+# Before this change it was created after the Applications were merely
+# registered, which on 2026-12-13 meant paying for an ALB in front of a
+# frontend whose search backend did not exist.
 say "Applying the ingress Application (this creates the billable ALB)"
 kubectl apply -f kubernetes/argocd-ingress.yaml >/dev/null
 ok "argocd-ingress.yaml"

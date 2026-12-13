@@ -1,0 +1,63 @@
+# Default StorageClass for dynamically provisioned volumes on EKS.
+#
+# Why this file exists: nothing in the repository created a StorageClass, and
+# that stopped every stateful workload on EKS from starting.
+#
+#   kubernetes/infra/infra.yaml                  (redis-pvc, rabbitmq-pvc)
+#   kubernetes/elastic-stack/elasticsearch.yaml  (volumeClaimTemplates)
+#
+# all omit `storageClassName`, so they ask the cluster for its default. On
+# Minikube that is `standard`, and `minikube addons enable storage-provisioner`
+# ships it. EKS does not: installing the aws-ebs-csi-driver add-on gives you a
+# working CSI driver and no StorageClass, because creating one is the caller's
+# job, and Terraform never did it.
+#
+# The failure is quiet. Every claim sits Pending and emits, once per retry,
+# indefinitely:
+#
+#   Warning  FailedBinding  persistentvolume-controller
+#   no persistent volumes available for this claim and no storage class is set
+#
+# On 2026-12-13 that ran for 44 minutes x162 while Elasticsearch, Redis and
+# RabbitMQ all stayed Pending. The backend CrashLoopBackOff'd because it had no
+# database to reach, and Kibana never started. Nothing in the stack could run.
+#
+# WHY THIS IS IN kubernetes/aws/ AND NOT kubernetes/namespaces/
+#
+# It is EKS-only, so it lives in the directory that only the EKS path applies.
+# scripts/bootstrap-eks.sh applies kubernetes/aws/, and it is not an Argo CD
+# Application path, so Minikube never sees this object.
+#
+# The alternative - putting it in kubernetes/namespaces/ with the default
+# annotation - breaks Minikube. `storageclass.kubernetes.io/is-default-class`
+# is a cluster-wide singleton in practice (the most recently created one wins),
+# so a second default would make every PVC on Minikube request `gp3`, which
+# Minikube's provisioner cannot satisfy, and every stateful pod there would go
+# Pending instead.
+#
+# `WaitForFirstConsumer` is required, not a tuning choice. EBS volumes are
+# zonal. In the default `Immediate` mode the volume is provisioned before a pod
+# is scheduled, the scheduler can then place that pod in a different zone, and
+# it waits forever on a volume it cannot reach. Deferring the bind until a
+# consumer exists lets EBS provision in the zone the scheduler chose.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    # Safe here precisely because Minikube never applies this file. Without the
+    # annotation the three claims named above stay Pending exactly as before.
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  # Encryption at rest, using the account default key. Stated explicitly rather
+  # than left to the driver default so a reader does not have to trust it.
+  encrypted: "true"
+# `Retain` would keep the EBS volume after its claim is deleted, which
+# contradicts this project's rule of leaving no orphans after teardown. Delete
+# takes the volume with the claim; the aws-ebs-csi-driver role in
+# terraform/ebs-csi.tf carries the permissions to do that.
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

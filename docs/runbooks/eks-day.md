@@ -572,9 +572,31 @@ Say these plainly in the write-up; they are the reason the day cost money.
 |---|---|---|
 | IAM / IRSA actually authorises | ✗ (SealedSecrets instead) | ✅ real role, real STS |
 | VPC CNI enforces NetworkPolicy | ✗ (Calico does) | ✅ `ENABLE_NETWORK_POLICY=true` |
-| ALB controller provisions an ALB | ✗ | ✅ real ALB, real target group |
-| EBS CSI binds a PVC | ✗ (hostPath) | ✅ real gp3 volume |
+| ALB controller provisions an ALB | ✗ | ⚠️ **not on 2026-12-13** — see below |
+| EBS CSI binds a PVC | ✗ (hostPath) | ⚠️ **not on 2026-12-13** — see below |
 | Terraform creates the platform | ✗ | ✅ |
+
+⚠️ **Two rows above did not hold on the 2026-12-13 build, and the difference is
+the most useful part of the write-up.** Claiming them would be false:
+
+- **"EBS CSI binds a PVC" — the driver installed and no PVC ever bound.**
+  `kubernetes/` created no StorageClass, so every claim emitted
+  `FailedBinding … no storage class is set` (x162 over 44 min) and
+  Elasticsearch, Redis and RabbitMQ stayed `Pending`. The backend then
+  CrashLoopBackOff'd for want of a database and Kibana never started.
+  Fixed in `kubernetes/namespaces/storageclass.yaml`; the driver itself was
+  working the whole time.
+- **"ALB controller provisions an ALB" — no ALB was ever created.** The only
+  load balancer that existed was a **classic** ELB owned by the ingress-nginx
+  Service, and `kubernetes/aws/ingress-aws.yaml` is applied by nothing, so the
+  `ingressClassName: alb` object that would have produced an ALB never existed.
+  Fixed for the nginx Service by
+  `--set controller.service.type=ClusterIP` in `scripts/bootstrap-eks.sh`.
+
+**State it as: the cluster, the IAM layer and the platform install were proven;
+the application tier was not, and the reason was a missing StorageClass rather
+than anything EKS-specific.** Frontend pods were `1/1 Running` throughout — the
+search path was not, because its backing services never scheduled.
 
 ⚠️ **Two things this day does not prove**, and should not be claimed:
 
@@ -582,6 +604,77 @@ Say these plainly in the write-up; they are the reason the day cost money.
   `scripts/bootstrap-eks.sh`, the playbook is still CI-verified only.
 - **`kubernetes/aws/eso.yaml` against ESO 2.15.** If the secrets synced, it is
   proven — record it. If you did not get that far, do not claim it.
+
+---
+
+## 6a. "It says Degraded — why?" (the diagnosis to run, in order)
+
+Argo CD reports **two independent things** and conflating them wastes time:
+
+- **SYNC STATUS** — does the cluster match Git? `Synced` = nothing left to
+  apply. `OutOfSync` = Git and cluster disagree. `Missing` = the resource does
+  not exist at all.
+- **HEALTH STATUS** — are the objects that *do* exist actually working?
+  `Degraded` = something exists but is not healthy.
+
+So **`Synced` + `Degraded` is not a contradiction**: the manifest was applied
+correctly and the pod it describes will not run. **`Missing` is a different
+fault** — usually an API group that does not exist yet, so the object was never
+created.
+
+### Step 1 — read the Application's own message
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
+```
+
+This names the cause more often than anything else. `failed to discover server
+resources for group version X` means a CRD is absent. `namespace not found`
+means sync ordering.
+
+### Step 2 — find which resource is unhealthy
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{range .status.resources[*]}{.kind}/{.name} {.health.status}{"\n"}{end}' \
+  | grep -v Healthy
+```
+
+### Step 3 — read events on the object it names
+
+```bash
+kubectl -n <ns> describe pod <pod> | sed -n '/Events:/,$p'
+kubectl -n <ns> describe pvc <pvc> | sed -n '/Events:/,$p'
+```
+
+**The event is the answer.** `FailedBinding … no storage class is set` is a
+complete diagnosis in one line.
+
+### The four states seen on 2026-12-13 and what each actually was
+
+| Argo said | Real cause | Command that proved it |
+|---|---|---|
+| `Synced/Degraded` ×3 | No StorageClass → PVCs unbound → ES/Redis/RabbitMQ Pending → backend CrashLoop | `describe pvc` → `FailedBinding`, x162 |
+| `Missing` + `Sync failed` | `skipCrds: true` meant the `monitoring.coreos.com` CRDs never existed | `kubectl get crd \| grep -c monitoring.coreos.com` → 0 |
+| `Healthy` + `Sync failed` | Chart's `alertmanager-config` Secret absent (`useExistingSecret: true`) | `describe pod` → `Init:0/1` |
+| `OutOfSync` | Correctly refusing to sync before the CRDs existed | n/a — resolved |
+
+**None of the four was an Argo CD fault.** In every case Argo reported accurately
+and the repository was wrong.
+
+### Step 4 — the fix, and how to know it worked
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{.status.sync.status} {.status.health.status}{"\n"}'
+```
+
+`SelfHeal` will revert `kubectl patch` and `kubectl edit` on Git-managed
+objects. **Edit the repository, or `kubectl apply` the file the Application
+reads** — a one-off `patch` is a demonstration, not a fix, and it will
+disappear. If you need a live patch to survive long enough to observe, set
+`spec.syncPolicy.automated` to `null` first and restore it afterwards.
 
 ---
 
@@ -595,20 +688,58 @@ It survives the cluster that owns it, and every later `terraform apply` fails wi
 
 ### 7.1 Load balancers first
 
+Two **different** load balancers have to go, and deleting one does not delete the
+other. Miss the second and it keeps billing after the cluster is gone.
+
+**(a) The ALBs**, which the AWS Load Balancer Controller created from Ingress
+objects:
+
 ```bash
 kubectl delete ingress --all -A
-kubectl get svc -A --field-selector spec.type=LoadBalancer
-```
-
-✅ **Expected:** `No resources found.`
-
-⏱ Wait ~2 minutes. The controller reconciles before the ALB actually disappears.
-
-```bash
 aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
 ```
 
-✅ **Expected:** empty. **Do not proceed until it is.**
+✅ **Expected:** empty.
+
+**(b) The classic ELB**, which is a different service and does **not** appear in
+`elbv2`. The ingress-nginx chart ships `controller.service.type: LoadBalancer`
+by default, so on EKS the cloud provider gives the controller its own classic
+ELB:
+
+```bash
+kubectl get svc -A --field-selector spec.type=LoadBalancer
+```
+
+**This step used to say "Expected: `No resources found.`" and that was wrong.**
+On 2026-12-13 it returned:
+
+```
+NAMESPACE       NAME                       TYPE           EXTERNAL-IP
+ingress-nginx   ingress-nginx-controller   LoadBalancer   a252331316b9b42e08549fddd0a2d585-1167081042.us-east-2.elb.amazonaws.com
+```
+
+`kubectl delete ingress` removes Ingress objects, not a Service's load balancer.
+Patch it down to ClusterIP and the ELB is released:
+
+```bash
+kubectl -n ingress-nginx patch svc ingress-nginx-controller --type=merge \
+  -p '{"spec":{"type":"ClusterIP"}}'
+aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+```
+
+✅ **Expected:** empty. **`elb`, not `elbv2`** - a classic ELB is invisible to
+`elbv2 describe-load-balancers`, so checking only `elbv2` reports "clean" while
+one is still billing.
+
+`scripts/bootstrap-eks.sh` now installs the controller with
+`--set controller.service.type=ClusterIP`, so a cluster built from current `main`
+has no classic ELB to clean up. This section still applies to any cluster built
+before that change.
+
+⏱ Wait ~2 minutes after the patch. The controller reconciles before the ELB
+actually disappears.
+
+✅ **Do not proceed until both `elb` and `elbv2` return empty.**
 
 ### 7.2 Then the cluster
 
@@ -624,28 +755,55 @@ terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
 
 ⏱ **~15–20 minutes.**
 
-✅ **Expected:** `Destroy complete! Resources: N destroyed.`
+✅ **Expected:** `Destroy complete! Resources: N destroyed.` — and `N` should equal
+the number the matching `apply` reported created.
 
 ### 7.3 Prove it is gone
 
-Billing lags; the API does not. These three are the source of truth.
+Billing lags; the API does not.
 
 ```bash
 aws eks list-clusters --query 'clusters' --output text
+aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
 aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
-aws ec2 describe-volumes --filters Name=status,Values=available \
-  --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+aws ec2 describe-volumes --query 'Volumes[].VolumeId' --output text
 ```
 
-✅ **Expected:** no clusters, no load balancers, no `available` volumes.
+✅ **Expected:** all four empty.
 
-⚠️ **The EBS check matters on its own.** `terraform destroy` deletes the node
-group before the volumes its pods claimed are always released. A leftover gp3
-volume is **$0.08/GB-month** and invisible unless you look. Delete any you find:
+⚠️ **The EBS check used to be `--filters Name=status,Values=available`, and that
+filter cannot detect the failure it was written for.** `available` means
+*detached*. A volume still attached to a running instance - the actual
+post-`destroy` leak, because `terraform destroy` deletes the node group before
+its volumes are always released - is `in-use` and is excluded by that filter.
+
+Drop the filter and list every volume. A stray gp3 is **$0.08/GB-month** and
+invisible unless you look. Delete any you find:
 
 ```bash
 aws ec2 delete-volume --volume-id <id>
 ```
+
+The same wrong filter was in `docs/runbooks/eks-evidence-capture.md` and in
+`docs/runbooks/phase-validation-minikube-to-eks.md`.
+
+### 7.3a Prove it by ID, since the Tagging API lies for a while
+
+`aws resourcegroupstaggingapi get-resources` is **eventually consistent** - AWS
+documents a lag of 15 minutes to several hours - so straight after a destroy it
+still returns instances, volumes, ENIs and NAT gateways that no longer exist.
+Confirming each returned ID is the only way to tell lag from a real orphan:
+
+```bash
+aws ec2 describe-instances --instance-ids <id> \
+  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text
+aws ec2 describe-volumes --volume-ids <id> --query 'Volumes[].[VolumeId,State]' --output text
+aws ec2 describe-nat-gateways --nat-gateway-ids <id> --query 'NatGateways[].[NatGatewayId,State]' --output text
+```
+
+`terminated` / `deleted` / `InvalidVolume.NotFound` all mean **gone**.
+`running` / `in-use` / `available` means a real orphan that needs deleting by
+hand.
 
 ### 7.4 What survives on purpose
 

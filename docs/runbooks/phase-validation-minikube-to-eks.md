@@ -723,28 +723,40 @@ gone, and every later `terraform apply` fails with "Duplicate load balancer".
 ```bash
 # 1. Load balancers first. This deletes the ALB and its security groups.
 kubectl delete ingress --all -A
-kubectl get svc -A --field-selector spec.type=LoadBalancer   # expect: no items
 
-# 2. Then the cluster.
+# 1b. Then the classic ELB, which is a DIFFERENT load balancer.
+#     `kubectl delete ingress` removes Ingress objects, not a Service's ELB.
+#     The ingress-nginx chart defaults to type: LoadBalancer, so on EKS the
+#     controller gets its own classic ELB. It is invisible to `elbv2`.
+#     "expect: no items" here was wrong - on 2026-12-13 this list still held
+#     ingress-nginx-controller with a live us-east-2.elb.amazonaws.com name.
+kubectl get svc -A --field-selector spec.type=LoadBalancer
+kubectl -n ingress-nginx patch svc ingress-nginx-controller --type=merge \
+  -p '{"spec":{"type":"ClusterIP"}}'
+aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+
+# 2. Then the cluster, once both elb and elbv2 report empty.
 terraform -chdir=terraform destroy -var-file=terraform/dev.tfvars
 
 # 3. Prove it is gone. `destroy` finishing is not the same as nothing billing.
-aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
 aws eks list-clusters --query 'clusters' --output text
-aws ec2 describe-volumes --filters Name=status,Values=available \
-  --query 'Volumes[].VolumeId' --output text
+aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
+aws ec2 describe-volumes --query 'Volumes[].[VolumeId,Size,State]' --output table
 ```
 
-**Expected:** no load balancers, no clusters, no `available` volumes.
+**Expected:** no clusters, no load balancers of either type, no volumes.
 
 **The EBS check matters on its own.** `terraform destroy` deletes a node group
 before the volumes its pods claimed are always released. A leftover gp3 volume
-is **$0.08/GB-month** and invisible unless you look:
+is **$0.08/GB-month** and invisible unless you look.
+
+⚠️ **Do not filter on `status=available`.** `available` means *detached*, so it
+excludes a volume still attached to a running instance — the actual leak. List
+every volume and read the `State` column instead:
 
 ```bash
-# anything left behind has no attachment
-aws ec2 describe-volumes --filters Name=status,Values=available \
-  --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+aws ec2 describe-volumes --query 'Volumes[].[VolumeId,Size,State]' --output table
 ```
 
 **Billing is not instant.** Cost Explorer settles over 24 hours, so a `$0.00`

@@ -97,8 +97,14 @@ ensure_secret() {
   # ASCII-only random, 32 chars. The ExternalSecrets read `.property`
   # redis-password / rabbitmq-password out of a JSON document, so a bare string
   # here would sync an empty value.
+  #
+  # `cut -c1-32`, NOT `head -c 32`. Under `set -o pipefail`, `tr | head` makes
+  # head exit first and tr die on SIGPIPE, so the pipeline returns 141, the
+  # assignment fails, and `set -e` aborts the whole script - silently, with no
+  # message, right after the "Ensuring database secrets exist" banner. cut reads
+  # to EOF and closes the pipe cleanly, so the pipeline returns 0.
   local password
-  password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)
+  password=$(head -c 200 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)
   aws secretsmanager create-secret \
     --region "$AWS_REGION" \
     --name "$name" \

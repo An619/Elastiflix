@@ -316,6 +316,34 @@ do
   ok "$app"
 done
 
+# `monitoring-objects` syncs ServiceMonitors and PrometheusRules, which live in
+# monitoring.coreos.com. That API group only exists once the kube-prometheus-stack
+# release has installed its CRDs, and Argo CD may register this Application
+# before that happens. The symptom is not an error anyone reads - the Application
+# reports Missing / "Sync failed" once and then sits there for up to the default
+# 3-minute reconciliation interval. On 2026-12-13 it stayed Missing until the
+# cluster was destroyed, because skipCrds meant the CRDs were never installed at
+# all; now that the flag is gone it only needs to wait for them.
+say "Waiting for the monitoring.coreos.com CRDs"
+for attempt in $(seq 1 60); do
+  crd_count=$(kubectl get crd -o name 2>/dev/null | grep -c 'monitoring\.coreos\.com' || true)
+  if [ "${crd_count:-0}" -ge 10 ]; then
+    ok "monitoring CRDs ($crd_count)"
+    break
+  fi
+  if [ "$attempt" -eq 60 ]; then
+    die "monitoring.coreos.com CRDs never appeared (found ${crd_count:-0}, want 10).
+       monitoring-objects cannot sync without them and will report Missing.
+       Check the Helm release:
+       kubectl -n argocd get application monitoring -o yaml | grep -A10 status"
+  fi
+  sleep 10
+done
+# Ask Argo CD to re-evaluate now rather than at the next reconcile.
+kubectl -n argocd patch application monitoring-objects --type=merge \
+  -p '{"operation":{"sync":{}}}' >/dev/null 2>&1 || true
+ok "monitoring-objects refresh requested"
+
 # The Ingress is deliberately last: the AWS Load Balancer Controller turns it
 # into a real ALB, which is billable from that moment and takes ~2 minutes.
 say "Applying the ingress Application (this creates the billable ALB)"

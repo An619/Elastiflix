@@ -24,11 +24,39 @@ variable "environment" {
 variable "cluster_version" {
   description = "EKS Kubernetes minor version. Kept as a variable so upgrades are a reviewed change rather than an implicit module default."
   type        = string
-  default     = "1.30"
+
+  # 1.35, because it is the oldest EKS version still in *standard* support.
+  #
+  # The previous default of 1.30 was a hard blocker: its extended support ended
+  # on 2026-07-23, and EKS refuses to create new clusters on a version past end
+  # of extended support. `terraform apply` would have built the VPC and NAT
+  # gateway and then failed at the cluster with InvalidParameterException.
+  #
+  # The version needs revisiting roughly once a year. Check the live calendar:
+  #
+  #   aws eks describe-cluster-versions --query \
+  #     "clusterVersions[].[clusterVersion,endOfStandardSupportDate,status]" \
+  #     --output table
+  #
+  # Support dates as of 2026-11-27 (each version gets 14 months standard + 12
+  # months extended). Anything outside standard support bills $0.60 per
+  # cluster-hour instead of $0.10:
+  #
+  #   1.34  standard ends 2026-12-02   <- days away
+  #   1.35  standard ends 2027-03-27   <- this default
+  #   1.36  standard ends 2027-08-02
+  #   1.37  standard ends 2027-12-01
+  #
+  # 1.30 (2026-07-23), 1.31 (2026-11-26), 1.32 and 1.33 are all past end of
+  # standard support; 1.30 and 1.31 are past end of extended support entirely.
+  default = "1.35"
 
   validation {
-    condition     = can(regex("^1\\.(2[89]|3[0-9])$", var.cluster_version))
-    error_message = "cluster_version must be a supported 1.x EKS minor version (1.28 or newer)."
+    # The floor is 1.35 on purpose: it is the oldest version in standard
+    # support. The previous regex accepted 1.28 and 1.29, which EKS will not
+    # create at all, and 1.32/1.33, which now bill at the extended-support rate.
+    condition     = can(regex("^1\\.(3[5-9])$", var.cluster_version))
+    error_message = "cluster_version must be 1.35 or newer. Older EKS versions are either past end of extended support (creation refused) or billed at the extended-support rate."
   }
 }
 

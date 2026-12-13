@@ -14,7 +14,28 @@ spec:
     # evaluation or the scrape contract without a review.
     targetRevision: 58.2.2
     helm:
-      skipCrds: true
+      # skipCrds was true, and nothing anywhere else installed the CRDs it
+      # skipped. kube-prometheus-stack owns the PrometheusRule, ServiceMonitor,
+      # PodMonitor and Probe definitions this stack is built on, so both this
+      # Application and kubernetes/monitoring (which creates PrometheusRules)
+      # failed with:
+      #
+      #   failed to discover server resources for group version
+      #   monitoring.coreos.com/v1
+      #
+      # The Helm release did not fail - it installed into a cluster with no
+      # monitoring.coreos.com API group, so Prometheus had no rule or scrape
+      # definitions to load. Fixed live on 2026-12-13 with
+      #
+      #   kubectl -n argocd patch application monitoring --type=json \
+      #     -p '[{"op":"remove","path":"/spec/source/helm/skipCrds"}]'
+      #
+      # which produced 10 CRDs and a 2/2 Prometheus. The flag is removed here so
+      # a fresh cluster does not repeat it. One consequence: Helm cannot install
+      # CRDs and the objects that use them in the same pass, so a first sync of
+      # this Application may need one retry once the CRDs exist. Argo CD's
+      # default retry does that on its own; re-run `argocd app sync monitoring`
+      # if it does not.
       values: |
         alertmanager:
           # Alertmanager was off because there was no destination anyone

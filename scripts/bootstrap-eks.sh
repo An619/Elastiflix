@@ -149,13 +149,27 @@ helm upgrade --install argocd argo/argo-cd \
 ok "argocd"
 
 # Minikube gets ingress-nginx from `minikube addons enable ingress`. EKS does
-# not, and every Ingress in this repository declares ingressClassName: nginx.
-# Without the controller those objects are created, report a status, and route
-# nothing - the ALB serves its own 404.
+# not, and every nginx Ingress in this repository declares ingressClassName:
+# nginx. Without the controller those objects are created, report a status, and
+# route nothing - the ALB serves its own 404.
+#
+# controller.service.type is forced to ClusterIP. The chart's default is
+# LoadBalancer, and on EKS that asks the cloud provider for a classic ELB: a
+# second, billable load balancer that routes nothing the ALB does not already
+# route, and one an operator has to remember to delete. On 2026-12-13 it
+# survived `kubectl delete ingress --all -A` and was still serving after the
+# ALBs were gone:
+#
+#   ingress-nginx  ingress-nginx-controller  LoadBalancer  ...
+#   a252331316b9b42e08549fddd0a2d585-1167081042.us-east-2.elb.amazonaws.com
+#
+# Deleting an Ingress removes the ALB. It does not remove a Service's ELB, and
+# terraform destroy cannot either, because neither object is Terraform's.
 say "Installing ingress-nginx $INGRESS_NGINX_CHART_VERSION"
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --namespace ingress-nginx --create-namespace \
   --version "$INGRESS_NGINX_CHART_VERSION" \
+  --set controller.service.type=ClusterIP \
   --wait --timeout 10m >/dev/null
 ok "ingress-nginx"
 
@@ -245,6 +259,25 @@ kubectl apply -f kubernetes/argocd-namespaces.yaml >/dev/null
 kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
   application/namespaces --timeout=180s >/dev/null
 ok "namespaces Application Synced"
+
+# The default StorageClass cannot fail visibly. A PVC that asks for one and
+# finds none sits Pending and logs FailedBinding once per retry, so the only
+# symptom is a stateful pod that never starts - which reads like a memory or
+# scheduling problem. Assert the class exists and is defaulted before any
+# workload Application is registered, so the cause is named here instead of
+# being diagnosed 40 minutes later.
+say "Checking the default StorageClass"
+default_class=$(kubectl get storageclass \
+  -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}')
+if [ -z "$default_class" ]; then
+  die "no default StorageClass. Every PVC in kubernetes/infra and
+       kubernetes/elastic-stack omits storageClassName, so redis, rabbitmq and
+       elasticsearch will stay Pending forever with
+       \"no persistent volumes available for this claim and no storage class is set\".
+       Check that the namespaces Application synced kubernetes/namespaces/storageclass.yaml:
+       kubectl -n argocd get application namespaces -o yaml | grep -A5 status"
+fi
+ok "default StorageClass: $default_class"
 
 # ESO needs those namespaces before it can write a Secret into any of them.
 say "Applying the ESO ClusterSecretStore and ExternalSecrets"

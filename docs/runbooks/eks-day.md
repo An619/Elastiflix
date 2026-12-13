@@ -148,6 +148,8 @@ alert_email_addresses      = ["your-real-address@example.com"]
 alert_threshold_percentages = [25, 50, 75, 100]
 ```
 
+The FinOps root is a **separate state file** and has no S3 backend, so its `init` takes no backend config:
+
 ```bash
 terraform -chdir=terraform/finops init
 terraform -chdir=terraform/finops apply -var-file=demo.tfvars
@@ -182,14 +184,27 @@ aws dynamodb create-table --table-name terraform-locks \
 
 ### 1.2 Plan, then apply
 
+**`init` needs a backend config or it hangs on an interactive prompt.** `terraform/backend.tf` declares an *empty* `backend "s3" {}` on purpose — the bucket and lock table are supplied at init time rather than hard-coded. Without the flag, `init` asks for a bucket name and waits.
+
 ```bash
-terraform -chdir=terraform init
+cp terraform/environments/dev.backend.hcl.example terraform/environments/dev.backend.hcl
+```
+
+The example already points at bucket `elastiflix-terraform-state-an619`, key `eks/dev/terraform.tfstate`, region `us-east-2` and table `terraform-locks`. Edit it if your bucket differs.
+
+⚠️ **Run every Terraform command with `-chdir=terraform`.** Running `terraform init` from the repository root prints *"Terraform initialized in an empty directory"* and creates nothing — there are no `.tf` files at the root. It is harmless, just noisy; re-run with the flag.
+
+```bash
+terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
 terraform -chdir=terraform validate
 terraform -chdir=terraform plan -var-file=dev.tfvars -out=eks.tfplan
 ```
 
-✅ **Expected:** `Success! The configuration is valid.` and a plan ending
+✅ **Expected:** `Successfully configured the backend "s3"!`, then
+`Success! The configuration is valid.`, then a plan ending
 `Plan: N to add, 0 to change, 0 to destroy.`
+
+❌ **If `init` fails with `NoSuchBucket`:** the state bucket does not exist yet — do §1.1. If it fails with `AccessDenied`, your AWS credentials cannot reach that bucket.
 
 **Read the plan before applying.** Two things to confirm:
 
@@ -516,6 +531,12 @@ aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --o
 
 ```bash
 terraform -chdir=terraform destroy -var-file=dev.tfvars
+```
+
+⚠️ **No `-backend-config` needed here.** Once `init` has written the backend into `.terraform/`, later commands read it. If you are in a **fresh clone** or the `.terraform/` directory is gone, `destroy` will ask you to re-run `init` first — use the same command from §1.2:
+
+```bash
+terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
 ```
 
 ⏱ **~15–20 minutes.**

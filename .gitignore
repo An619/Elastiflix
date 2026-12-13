@@ -15,6 +15,10 @@ terraform/*.tfstate.backup
 terraform/**/*.tfstate
 terraform/**/*.tfstate.backup
 terraform/**/*.tfplan
+# Plans are git-ignored above but they embed variable values, so never share them.
+# The backend config names the state bucket; examples are committed, real files are not.
+terraform/environments/*.backend.hcl
+!terraform/environments/*.backend.hcl.example
 terraform/finops/demo.tfvars
 *.pem
 kubeseal.exe

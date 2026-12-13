@@ -1,0 +1,603 @@
+# EKS day — build, prove, tear down
+
+**Purpose:** one page, one command per line, for the single session that builds
+the cluster, proves it works, and destroys it.
+
+**Read this before you sit down.** The sequence matters more than the commands:
+`terraform destroy` does not remove the ALB, and a leftover ALB breaks the next
+`terraform apply` with "Duplicate load balancer". Phase 7 is not optional and it
+is not an afterthought.
+
+**Budget:** ~6 hours, ~$2.50. The single most expensive decision is leaving the
+cluster up between sessions — that is roughly **$6 per day** for a cluster
+nobody is using. See "Why not split this over three nights" at the end.
+
+Legend: ✅ pass criterion · ⚠️ expected-but-surprising · ❌ stop and diagnose.
+
+---
+
+## 0. Before the day — free checks
+
+### 0.1 Credit and expiry
+
+**Do not start without this.** A build day costs ~$2.50; a forgotten cluster
+costs $6/day. If the credit expires before the session, the plan changes.
+
+AWS Console → **Billing and Cost Management** → **Credits**. Note the balance
+and the expiry date.
+
+### 0.2 Pre-flight tool check
+
+```bash
+./scripts/check-eks-prereqs.sh
+```
+
+✅ **Expected:** every line `OK`, ending "All checks passed."
+
+**This is the check that matters.** It is the reason the day does not start with
+a 35-minute `terraform apply` and end with a bootstrap you cannot run.
+
+❌ **If `ansible-playbook` fails:** that is expected on Windows and is not
+fixable there — Ansible cannot run as a control node on Windows, with or
+without Git Bash. **Use `scripts/bootstrap-eks.sh` in phase 4 instead.** It needs
+only `kubectl`, `helm` and `aws`, which you already have.
+
+⚠️ **If `helm` warns about version 4:** also expected. The playbook and the
+bootstrap script both pin chart versions written for Helm 3. Helm 4 installs
+them, but its `--wait` also waits on custom resources, so a chart install may
+sit until its 10-minute timeout. If a `helm upgrade --install` times out, the
+release is usually still progressing — check `kubectl -n <namespace> get pods`
+before assuming failure.
+
+### 0.3 Your public IP
+
+```bash
+curl -s https://checkip.amazonaws.com
+```
+
+Note the value. It goes into `dev.tfvars` as `"<ip>/32"`. **Never `0.0.0.0/0`** —
+the variable rejects it, but say it out loud anyway. A stale IP locks you out of
+the cluster you just built, and the fix is an apply that changes an endpoint you
+cannot reach.
+
+### 0.4 Pick your endpoint shape and write `dev.tfvars`
+
+Two supported shapes. Choose one **now**, not mid-build.
+
+| | A. Private + bastion | B. Public, locked to your IP |
+|---|---|---|
+| tfvars | `cluster_endpoint_public_access_cidrs = []`, `enable_bastion = true` | `cluster_endpoint_public_access_cidrs = ["<ip>/32"]`, `enable_bastion = false` |
+| Run commands from | the SSM bastion | your workstation |
+| Extra cost | ~$8/month for a t3.micro | none |
+| Extra work | **the bastion has no kubectl, helm or aws** — you must install them over SSM first | none |
+
+**Recommended: B.** Shape A needs four tool installs on a box you can only reach
+through SSM, and those installs are not scripted. Shape B costs nothing extra and
+the endpoint is still restricted to one address.
+
+```bash
+cp terraform/environments/dev.tfvars.example terraform/dev.tfvars
+```
+
+Edit `terraform/dev.tfvars`:
+
+```hcl
+aws_region                           = "us-east-2"
+cluster_name                         = "elastiflix"
+environment                          = "dev"
+cluster_endpoint_public_access_cidrs = ["<your-ip>/32"]
+enable_bastion                       = false
+private_subnet_cidrs                 = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+public_subnet_cidrs                  = ["10.0.101.0/24", "10.0.102.0/24", "10.0.103.0/24"]
+```
+
+✅ `*.tfvars` is git-ignored. Confirm with `git status` — `terraform/dev.tfvars`
+must not appear.
+
+### 0.5 What the cluster will be
+
+Read these two values now so they are not a surprise later.
+
+```bash
+grep -n "cluster_version\|instance_types" terraform/variables.tf terraform/main.tf
+```
+
+✅ **Expected:** `default = "1.35"` and `instance_types = ["t3.large"]`.
+
+⚠️ **Why these values:** both were wrong and both would have ruined the day.
+
+- `cluster_version` was `1.30`. Its extended support ended **2026-07-23**, and
+  EKS refuses to create a cluster on a version past end of extended support.
+  `terraform apply` would have built the VPC and NAT gateway and then failed at
+  the cluster. Anything below 1.35 also bills $0.60 per cluster-hour instead of
+  $0.10.
+- Nodes were `t3.medium` × 2 ≈ **6.4 GiB allocatable**, against a stack that
+  requests ≈ **6.8 GiB**. Pods would have sat `Pending`, or a node would have
+  OOM-killed whatever the kubelet picked. `t3.large` × 2 ≈ 13 GiB.
+
+Verify the support calendar is still accurate before relying on it:
+
+```bash
+aws eks describe-cluster-versions \
+  --query "clusterVersions[?status=='STANDARD_SUPPORT'].[clusterVersion,endOfStandardSupportDate]" \
+  --output table
+```
+
+❌ If `1.35` is not listed, stop and bump `cluster_version` — the comment block
+above the default carries the dates and the command.
+
+### 0.6 FinOps budget — **before the cluster, not after**
+
+AWS Budgets does not stop spend; it tells you it is happening. An alert that
+arrives after the cluster exists is still an alert you can act on. One that
+arrives after `terraform destroy` is a receipt.
+
+```bash
+cp terraform/finops/demo.tfvars.example terraform/finops/demo.tfvars
+```
+
+Edit `terraform/finops/demo.tfvars` — set `monthly_budget_amount_usd` and a real
+`alert_email_addresses`:
+
+```hcl
+aws_region                 = "us-east-2"
+project_name               = "elastiflix"
+environment                = "demo"
+monthly_budget_amount_usd  = 20
+alert_email_addresses      = ["your-real-address@example.com"]
+alert_threshold_percentages = [25, 50, 75, 100]
+```
+
+```bash
+terraform -chdir=terraform/finops init
+terraform -chdir=terraform/finops apply -var-file=demo.tfvars
+```
+
+✅ **Expected:** `Apply complete` with the budget and eight notifications
+(`ACTUAL` and `FORECASTED` at each of four thresholds).
+
+⚠️ **Confirm the subscription email.** AWS sends a confirmation link to the
+address before any alert is delivered. Without clicking it you get no alerts at
+all, and the budget looks configured.
+
+---
+
+## 1. Build the cluster (~30 minutes)
+
+### 1.1 State backend
+
+The bucket must exist before `terraform init`. If this is a fresh account:
+
+```bash
+aws s3api create-bucket --bucket elastiflix-terraform-state-an619 \
+  --region us-east-2 --create-bucket-configuration LocationConstraint=us-east-2
+aws dynamodb create-table --table-name terraform-locks \
+  --attribute-definitions AttributeName=LockID,AttributeType=S \
+  --key-schema AttributeName=LockID,KeyType=HASH \
+  --billing-mode PAY_PER_REQUEST --region us-east-2
+```
+
+✅ If the bucket already exists, `create-bucket` fails with
+`BucketAlreadyOwnedByYou` — that is fine, skip the DynamoDB command too.
+
+### 1.2 Plan, then apply
+
+```bash
+terraform -chdir=terraform init
+terraform -chdir=terraform validate
+terraform -chdir=terraform plan -var-file=dev.tfvars -out=eks.tfplan
+```
+
+✅ **Expected:** `Success! The configuration is valid.` and a plan ending
+`Plan: N to add, 0 to change, 0 to destroy.`
+
+**Read the plan before applying.** Two things to confirm:
+
+- `aws_eks_cluster` shows `version = "1.35"`
+- the node group shows `instance_types = ["t3.large"]`
+
+```bash
+terraform -chdir=terraform apply eks.tfplan
+```
+
+⏱ **~25–35 minutes.** The EKS control plane alone is ~15. Do not interrupt it.
+
+✅ **Expected:** `Apply complete!` with outputs including `eks_cluster_name`,
+`configure_kubectl`, `alb_controller_role_arn`, `eso_role_arn`.
+
+❌ **If it fails at the cluster with `InvalidParameterException`:** the version
+is not creatable. Re-run §0.5's `describe-cluster-versions`. The VPC, NAT and
+subnets already exist — fix `cluster_version` and re-apply, do not destroy and
+start over.
+
+### 1.3 Point kubectl at it
+
+```bash
+export AWS_REGION=us-east-2
+export EKS_CLUSTER_NAME=$(terraform -chdir=terraform output -raw eks_cluster_name)
+aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+kubectl get nodes
+```
+
+✅ **Expected:** two nodes, `Ready`, version `v1.35.x`.
+
+❌ Nothing else in this runbook works until this does. If the endpoint is
+private, this command only works from the bastion.
+
+### 1.4 Capacity sanity check — 30 seconds, saves an hour
+
+```bash
+kubectl get nodes -o custom-columns=\
+NAME:.metadata.name,CPU:.status.allocatable.cpu,MEM:.status.allocatable.memory
+```
+
+✅ **Expected:** ~`1930m` CPU and ~`7.2Gi` memory **per node** on `t3.large`.
+
+⚠️ If memory shows ~`3.4Gi`, you are still on `t3.medium` and the stack will not
+fit. Stop and fix §0.5 before going further — this is much cheaper to fix now
+than after eight Helm releases.
+
+---
+
+## 2. Bootstrap the platform (~45–60 minutes)
+
+Two ways to do the same thing. **On Windows, use the script.**
+
+### 2.1 Set the environment
+
+Both routes need these four values. The two ARNs come from Terraform outputs —
+**never build them by hand.**
+
+```bash
+export AWS_REGION=us-east-2
+export EKS_CLUSTER_NAME=$(terraform -chdir=terraform output -raw eks_cluster_name)
+export ALB_ROLE_ARN=$(terraform -chdir=terraform output -raw alb_controller_role_arn)
+export ESO_ROLE_ARN=$(terraform -chdir=terraform output -raw eso_role_arn)
+export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+```
+
+⚠️ **This is a real bug that was just fixed, and it is worth knowing why.**
+
+Terraform names IAM roles with the resource prefix `elastiflix`:
+`elastiflix-eso-role`, `elastiflix-alb-role`. The cluster is named
+`elastiflix-eks`. The playbook used to build the ARNs as
+`arn:aws:iam::<account>:role/${EKS_CLUSTER_NAME}-eso-role`, which produces
+`elastiflix-eks-eso-role` — **a role that does not exist**.
+
+The `kubectl annotate` succeeds anyway. The controller then fails with
+`AccessDenied`, which reads like a permissions problem rather than a typo, and
+the "Refuse to bootstrap the wrong cluster" assert passes because both
+spellings contain `elastiflix`. Hence the outputs.
+
+### 2.2 Route A — the script (recommended on Windows)
+
+```bash
+./scripts/bootstrap-eks.sh
+```
+
+⏱ **~45–60 minutes.** Each Helm release waits up to 10 minutes.
+
+✅ **Expected:** a line per component, then a table of the 6 Applications (elastiflix, elastic-stack, infra-databases, monitoring, monitoring-objects, namespaces).
+
+### 2.3 Route B — the Ansible playbook (needs Linux/WSL)
+
+```bash
+ansible-playbook ansible/playbook.yml
+```
+
+⚠️ Not runnable from Git Bash. Ansible has no Windows control node.
+
+✅ Both routes install identical chart versions — they are pinned to the same
+six values, and `scripts/bootstrap-eks.sh` says so at the top. **If you change
+one, change the other.**
+
+### 2.4 If a Helm release times out
+
+On Helm 4 the `--wait` waits on custom resources too, so Argo Rollouts and Falco
+can exceed 10 minutes while making progress.
+
+```bash
+kubectl -n argocd get pods
+kubectl -n argo-rollouts get pods
+kubectl -n falco get pods
+```
+
+✅ If pods are `Running` or `ContainerCreating` and improving, re-run the same
+`helm upgrade --install` command — it is idempotent and will pick up where it
+stopped.
+
+❌ If pods are `CrashLoopBackOff`, read the logs before re-running. A repeated
+`AccessDenied` means the IRSA annotation is wrong, not that Helm is slow.
+
+---
+
+## 3. Wait for Argo CD (~30–50 minutes)
+
+### 3.1 Watch the Applications
+
+```bash
+kubectl -n argocd get applications -w
+```
+
+✅ **Expected:** all 6 reach `Synced` / `Healthy`. Ctrl-C when they do.
+
+⚠️ Elasticsearch and Logstash are the slow ones. Elasticsearch needs 2–3 minutes
+to start before its readiness probe passes; Logstash waits on it.
+
+❌ **`OutOfSync` that never resolves:** check `kubectl -n argocd get app <name>
+-o yaml` for the sync error. The most common cause is a pod that cannot be
+scheduled for memory.
+
+### 3.2 Pods everywhere
+
+```bash
+kubectl get pods -A | grep -v Running | grep -v Completed
+```
+
+✅ **Expected:** nothing, or only short-lived `Init`/`ContainerCreating` rows.
+
+❌ **`Pending` with `Insufficient memory`:** the cluster is too small. See §1.4.
+Scaling is `aws eks update-nodegroup-config --cluster-name "$EKS_CLUSTER_NAME"
+--nodegroup-name main-node-group --scaling-config minSize=2,maxSize=3,desiredSize=3`
+— about 3 minutes, no rebuild.
+
+### 3.3 Secrets synced
+
+```bash
+kubectl -n infra get secrets | grep -E "redis|rabbitmq"
+```
+
+✅ **Expected:** `redis-secret` and `rabbitmq-secret`, type `Opaque`.
+
+❌ **Missing:** ESO could not read Secrets Manager.
+`kubectl -n external-secrets logs deploy/external-secrets | grep -i error`. If it
+says `AccessDenied`, the IRSA annotation in §2.1 is the cause.
+
+### 3.4 Catalogue ingestion (background, do not block on it)
+
+Logstash loads 6,959 documents. It takes 20–40 minutes and needs nothing from
+you.
+
+```bash
+kubectl -n elastic-stack logs -l app=logstash --tail=20
+```
+
+✅ Eventually: document counts near 6,959. Verify later, in §4.4.
+
+---
+
+## 4. Prove it (~20 minutes)
+
+### 4.1 The Ingress and the ALB
+
+```bash
+kubectl get ingress -A
+```
+
+⏱ The AWS Load Balancer Controller takes **~2 minutes** to create the ALB. It is
+billable from that moment.
+
+```bash
+kubectl -n elastiflix get ingress -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}'
+```
+
+✅ **Expected:** an `*.elb.amazonaws.com` hostname. **Copy it** — you need it for
+the remaining steps.
+
+### 4.2 Reach the app
+
+⚠️ `kubernetes/aws/ingress-aws.yaml` deliberately declares no `host:` rule (see
+the comment at line 47), because the ALB's DNS name is not known when the file
+is written. Every request that reaches the ALB is routed, so use the ALB DNS
+name directly:
+
+```bash
+ALB=$(kubectl -n elastiflix get ingress -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')
+curl -s -o /dev/null -w '%{http_code}\n' "http://$ALB/"
+```
+
+✅ **Expected:** `200`.
+
+❌ `503` from the ALB means the controller cannot find healthy targets — check
+the target group health in the EC2 console, and `kubectl -n ingress-nginx get pods`.
+
+### 4.3 The canary, on real AWS
+
+This is the demo, and it is the one thing Minikube cannot prove end to end
+because the canary analysis needs Prometheus.
+
+```bash
+kubectl argo rollouts -n elastiflix get rollout frontend
+```
+
+✅ **Expected:** `✔ Healthy`, 2 replicas.
+
+Follow the phase-4 sequence in
+[phase-validation-minikube-to-eks.md](phase-validation-minikube-to-eks.md) §4:
+ladder 10 → 25 → 50 → 100, then the abort test.
+
+⚠️ **If the krew plugin is absent**, use the API instead of installing it:
+
+```bash
+kubectl -n elastiflix get rollout frontend -o yaml | grep -A3 "status:"
+```
+
+### 4.4 Documents in Elasticsearch
+
+```bash
+kubectl -n elastic-stack exec statefulset/elasticsearch -- \
+  curl -s localhost:9200/elastiflix-movies/_count
+```
+
+✅ **Expected:** `"count":6959` or close. The index is `elastiflix-movies` — the
+same name `scripts/verify-deployment.sh` uses. If the count is low, ingestion is
+still running; wait rather than re-index.
+
+### 4.5 End-to-end verification
+
+```bash
+./scripts/verify-deployment.sh
+```
+
+✅ **Expected:** `0 failed`, and exit code `0`. The pass/skip split depends on the
+environment — the script records `SKIP` for anything it cannot evaluate (for
+example the slow index checks under `--quick`), and a `SKIP` is never counted as
+a pass. **The baseline from the Minikube run was `42 passed, 0 failed, 3
+skipped`; treat the *fail count* as the gate, not the pass count.**
+
+❌ **Any `FAIL`:** read the evidence it printed. This script is read-only and
+never mutates the cluster, so it is safe to re-run after a fix.
+
+---
+
+## 5. Consume the cluster
+
+Redeploy from Git, watch Argo CD self-heal, take a turn through the UI at the ALB
+hostname. **Take the screenshots now** — the evidence is the point of the day, and
+the cluster is gone in an hour.
+
+What to capture:
+
+- Argo CD Applications all `Synced` / `Healthy`
+- `kubectl get nodes` with real AWS node names
+- The canary ladder mid-promotion
+- The abort output with `Ready: 2, Available: 2`
+- The document count near 6,959
+
+---
+
+## 6. What was proven that Minikube could not
+
+Say these plainly in the write-up; they are the reason the day cost money.
+
+| Claim | Minikube | EKS |
+|---|---|---|
+| IAM / IRSA actually authorises | ✗ (SealedSecrets instead) | ✅ real role, real STS |
+| VPC CNI enforces NetworkPolicy | ✗ (Calico does) | ✅ `ENABLE_NETWORK_POLICY=true` |
+| ALB controller provisions an ALB | ✗ | ✅ real ALB, real target group |
+| EBS CSI binds a PVC | ✗ (hostPath) | ✅ real gp3 volume |
+| Terraform creates the platform | ✗ | ✅ |
+
+⚠️ **Two things this day does not prove**, and should not be claimed:
+
+- **The Ansible playbook against a real cluster.** If you used
+  `scripts/bootstrap-eks.sh`, the playbook is still CI-verified only.
+- **`kubernetes/aws/eso.yaml` against ESO 2.15.** If the secrets synced, it is
+  proven — record it. If you did not get that far, do not claim it.
+
+---
+
+## 7. Teardown — **do not close the laptop before this**
+
+**Run these in order.** `terraform destroy` removes what Terraform created. It
+does **not** remove what Kubernetes created after Terraform finished, and the ALB
+is the expensive one: ~**$0.023/hour plus LCU charges** for as long as it exists.
+It survives the cluster that owns it, and every later `terraform apply` fails with
+**"Duplicate load balancer"**.
+
+### 7.1 Load balancers first
+
+```bash
+kubectl delete ingress --all -A
+kubectl get svc -A --field-selector spec.type=LoadBalancer
+```
+
+✅ **Expected:** `No resources found.`
+
+⏱ Wait ~2 minutes. The controller reconciles before the ALB actually disappears.
+
+```bash
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
+```
+
+✅ **Expected:** empty. **Do not proceed until it is.**
+
+### 7.2 Then the cluster
+
+```bash
+terraform -chdir=terraform destroy -var-file=dev.tfvars
+```
+
+⏱ **~15–20 minutes.**
+
+✅ **Expected:** `Destroy complete! Resources: N destroyed.`
+
+### 7.3 Prove it is gone
+
+Billing lags; the API does not. These three are the source of truth.
+
+```bash
+aws eks list-clusters --query 'clusters' --output text
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
+aws ec2 describe-volumes --filters Name=status,Values=available \
+  --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+```
+
+✅ **Expected:** no clusters, no load balancers, no `available` volumes.
+
+⚠️ **The EBS check matters on its own.** `terraform destroy` deletes the node
+group before the volumes its pods claimed are always released. A leftover gp3
+volume is **$0.08/GB-month** and invisible unless you look. Delete any you find:
+
+```bash
+aws ec2 delete-volume --volume-id <id>
+```
+
+### 7.4 What survives on purpose
+
+| Resource | Cost | Why it stays |
+|---|---|---|
+| Secrets Manager secrets (2) | ~$0.80/month | Recreated only when absent; deleting them rotates passwords |
+| S3 state bucket | pennies | Terraform needs it for the next apply |
+| DynamoDB lock table | pennies | same |
+| AWS Budget + notifications | free | the guard should outlive the cluster |
+
+```bash
+aws secretsmanager list-secrets --query 'SecretList[?starts_with(Name,`elastiflix/`)].Name' --output text
+```
+
+✅ **Expected:** `elastiflix/redis  elastiflix/rabbitmq`. **These are meant to be
+there.**
+
+---
+
+## 8. If something fails, check these first
+
+| Symptom | Most likely cause | Check |
+|---|---|---|
+| `InvalidParameterException` at the cluster | `cluster_version` not creatable | §0.5 `describe-cluster-versions` |
+| `AccessDenied` from ALB controller or ESO | IRSA annotation built from the wrong string | §2.1 — use the Terraform outputs |
+| Pods `Pending`, `Insufficient memory` | nodes are `t3.medium` | §1.4 |
+| `ImagePullBackOff` | pinned tag mismatch | `kubectl -n elastiflix describe pod … \| grep Image:` |
+| Every NetworkPolicy ignored | VPC CNI without network policy | `kubectl -n kube-system get ds aws-node -o yaml \| grep ENABLE_NETWORK_POLICY` |
+| Canary analysis errors `no such host` | Prometheus service name differs | `kubectl -n monitoring get svc \| grep prometheus` |
+| Canary aborts immediately | Prometheus has no data — fails closed | §3.1, then the phase-4 sequence |
+| Helm release times out at 10m | Helm 4 `--wait` waits on CRs | §2.4 — check pods, re-run |
+| `terraform destroy` refuses on the VPC | ALB or ENIs still present | §7.1, then retry |
+| Next `apply` says "Duplicate load balancer" | an ALB outlived the last teardown | §7.1 and §7.3 |
+
+---
+
+## 9. Why not split this over three nights
+
+Same six hours of work, three different bills:
+
+| Plan | Cost | What you keep between sessions |
+|---|---|---|
+| **One 6-hour block, destroy after** | **~$2.50** | nothing — and nothing billing |
+| Three sessions, cluster left running | **~$18** | everything, at $6/day |
+| Three sessions, nodes scaled to 0 | **~$11** | EBS volumes and etcd, at $3.48/day |
+
+**The control plane is $0.10/hour and the NAT gateway $0.045/hour, both billed
+whether or not a single pod is running.** Scaling nodes to zero overnight still
+costs ~$3.48/day to own a cluster that does nothing.
+
+And the hidden cost is not money: Elasticsearch's 2 GiB PVC does survive on EBS,
+but every node that comes back pulls every image again and Logstash re-checks
+6,959 documents. That is roughly the setup time, paid twice.
+
+**If six hours genuinely cannot be found, cut scope rather than split time:**
+skip Falco and `argocd-monitoring-objects.yaml`, and accept the verifier's
+`42 passed, 0 failed` instead of the full demo. That is a ~4-hour single block
+for ~$1.30, and it still proves Terraform, Ansible/script, Argo CD and the canary
+on real AWS.

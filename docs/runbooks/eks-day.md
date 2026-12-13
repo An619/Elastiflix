@@ -148,6 +148,8 @@ alert_email_addresses      = ["your-real-address@example.com"]
 alert_threshold_percentages = [25, 50, 75, 100]
 ```
 
+The FinOps root is a **separate state file** and has no S3 backend, so its `init` takes no backend config:
+
 ```bash
 terraform -chdir=terraform/finops init
 terraform -chdir=terraform/finops apply -var-file=demo.tfvars
@@ -164,32 +166,100 @@ all, and the budget looks configured.
 
 ## 1. Build the cluster (~30 minutes)
 
-### 1.1 State backend
+### 1.1 State backend — create the bucket first
 
-The bucket must exist before `terraform init`. If this is a fresh account:
+**The bucket must exist before `terraform init`.** `init` lists the bucket to find existing workspaces, so a missing bucket fails immediately with:
+
+```
+Error: Failed to get existing workspaces: S3 bucket "..." does not exist.
+```
+
+That is not a credentials problem and not a bug — the bucket genuinely has to be created once, by hand, in this order.
+
+#### Step 1 — the bucket
 
 ```bash
 aws s3api create-bucket --bucket elastiflix-terraform-state-an619 \
   --region us-east-2 --create-bucket-configuration LocationConstraint=us-east-2
+```
+
+⚠️ **Use `us-east-2` in both places.** The `LocationConstraint` only works because the region is not `us-east-1`; for `us-east-1` you must omit that flag entirely. A mismatch produces `IllegalLocationConstraintException`.
+
+✅ If the bucket already exists, this fails with `BucketAlreadyOwnedByYou`. That is fine — the bucket is there, carry on.
+
+#### Step 2 — versioning and encryption
+
+Creating the bucket is the minimum. These make a lost or corrupted state file recoverable, and they cost pennies:
+
+```bash
+aws s3api put-bucket-versioning --bucket elastiflix-terraform-state-an619 \
+  --versioning-configuration Status=Enabled --region us-east-2
+
+aws s3api put-bucket-encryption --bucket elastiflix-terraform-state-an619 \
+  --region us-east-2 \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+aws s3api put-public-access-block --bucket elastiflix-terraform-state-an619 \
+  --region us-east-2 \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+✅ No output means success. `put-bucket-versioning` on an already-versioned bucket is a no-op, so all three are safe to re-run.
+
+⚠️ **Hold on to `terraform/backend-bootstrap.tf`.** It declares the same bucket and table with a customer-managed KMS key, PITR and access controls. That is deliberately a separate, reviewed change — it expects to `terraform import` the existing resources. The commands above are the fast path; that file is the durable one.
+
+#### Step 3 — the lock table, or S3-native locking
+
+`*.backend.hcl` sets `dynamodb_table = "terraform-locks"`. Terraform 1.16 warns that this parameter is deprecated and suggests `use_lockfile`. **Both work; pick one.**
+
+**Option A — DynamoDB (matches the committed examples, no edits needed):**
+
+```bash
 aws dynamodb create-table --table-name terraform-locks \
   --attribute-definitions AttributeName=LockID,AttributeType=S \
   --key-schema AttributeName=LockID,KeyType=HASH \
   --billing-mode PAY_PER_REQUEST --region us-east-2
 ```
 
-✅ If the bucket already exists, `create-bucket` fails with
-`BucketAlreadyOwnedByYou` — that is fine, skip the DynamoDB command too.
+**Option B — S3-native locking (no table, and it is what Terraform is moving to):**
+
+Edit `terraform/environments/dev.backend.hcl` and **replace** the `dynamodb_table` line with:
+
+```hcl
+use_lockfile = true
+```
+
+Then skip the DynamoDB command entirely. `use_lockfile` is stable from Terraform 1.10; older clients reject it.
+
+**Which to choose:** `use_lockfile` if your Terraform is 1.10 or newer (yours is 1.16), because it is one less resource to create and one less thing to pay for. **DynamoDB** if you want to match `backend-bootstrap.tf` exactly or another machine on this project runs Terraform older than 1.10.
+
+⚠️ **The deprecation warning is not an error.** `init` reaches the backend, then stops at the missing bucket — that message is about the *bucket*, not the warning. Fix the bucket and the warning remains, harmlessly, if you keep Option A.
 
 ### 1.2 Plan, then apply
 
+**`init` needs a backend config or it hangs on an interactive prompt.** `terraform/backend.tf` declares an *empty* `backend "s3" {}` on purpose — the bucket and lock table are supplied at init time rather than hard-coded. Without the flag, `init` asks for a bucket name and waits.
+
 ```bash
-terraform -chdir=terraform init
+cp terraform/environments/dev.backend.hcl.example terraform/environments/dev.backend.hcl
+```
+
+The example already points at bucket `elastiflix-terraform-state-an619`, key `eks/dev/terraform.tfstate`, region `us-east-2` and table `terraform-locks`. Edit it if your bucket differs.
+
+⚠️ **Run every Terraform command with `-chdir=terraform`.** Running `terraform init` from the repository root prints *"Terraform initialized in an empty directory"* and creates nothing — there are no `.tf` files at the root. It is harmless, just noisy; re-run with the flag.
+
+```bash
+terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
 terraform -chdir=terraform validate
 terraform -chdir=terraform plan -var-file=dev.tfvars -out=eks.tfplan
 ```
 
-✅ **Expected:** `Success! The configuration is valid.` and a plan ending
+✅ **Expected:** `Successfully configured the backend "s3"!`, then
+`Success! The configuration is valid.`, then a plan ending
 `Plan: N to add, 0 to change, 0 to destroy.`
+
+❌ **If `init` fails with `NoSuchBucket`:** the state bucket does not exist yet — do §1.1. If it fails with `AccessDenied`, your AWS credentials cannot reach that bucket.
 
 **Read the plan before applying.** Two things to confirm:
 
@@ -516,6 +586,12 @@ aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --o
 
 ```bash
 terraform -chdir=terraform destroy -var-file=dev.tfvars
+```
+
+⚠️ **No `-backend-config` needed here.** Once `init` has written the backend into `.terraform/`, later commands read it. If you are in a **fresh clone** or the `.terraform/` directory is gone, `destroy` will ask you to re-run `init` first — use the same command from §1.2:
+
+```bash
+terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
 ```
 
 ⏱ **~15–20 minutes.**

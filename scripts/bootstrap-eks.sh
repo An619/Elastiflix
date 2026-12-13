@@ -260,22 +260,35 @@ kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
   application/namespaces --timeout=180s >/dev/null
 ok "namespaces Application Synced"
 
-# The default StorageClass cannot fail visibly. A PVC that asks for one and
-# finds none sits Pending and logs FailedBinding once per retry, so the only
-# symptom is a stateful pod that never starts - which reads like a memory or
-# scheduling problem. Assert the class exists and is defaulted before any
-# workload Application is registered, so the cause is named here instead of
-# being diagnosed 40 minutes later.
-say "Checking the default StorageClass"
-default_class=$(kubectl get storageclass \
-  -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}')
+# EKS ships the EBS CSI driver add-on (terraform/ebs-csi.tf) and no
+# StorageClass: creating one is the caller's job. Every PVC in kubernetes/infra
+# and the volumeClaimTemplates in kubernetes/elastic-stack omit storageClassName
+# and ask for the cluster default, so without this they sit Pending forever.
+#
+# Deliberately before the workload Applications are registered. The failure is
+# silent - a Pending PVC only logs FailedBinding once per retry - so asserting
+# here names the cause in the first two minutes instead of leaving it to be
+# diagnosed 40 minutes later as "the pods will not start".
+#
+# This object lives in kubernetes/aws/ rather than kubernetes/namespaces/
+# because it is EKS-only. Minikube already has a default class (`standard`) and
+# the default annotation is effectively a cluster-wide singleton, so a second
+# default would make every Minikube PVC request gp3 and go Pending there.
+say "Applying the default StorageClass"
+kubectl apply -f kubernetes/aws/storageclass.yaml >/dev/null
+# The CRD can lag the object by a moment on a fresh API server.
+for _ in $(seq 1 15); do
+  default_class=$(kubectl get storageclass \
+    -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$default_class" ] && break
+  sleep 2
+done
 if [ -z "$default_class" ]; then
-  die "no default StorageClass. Every PVC in kubernetes/infra and
-       kubernetes/elastic-stack omits storageClassName, so redis, rabbitmq and
-       elasticsearch will stay Pending forever with
+  die "no default StorageClass after applying kubernetes/aws/storageclass.yaml.
+       Redis, RabbitMQ and Elasticsearch will stay Pending with
        \"no persistent volumes available for this claim and no storage class is set\".
-       Check that the namespaces Application synced kubernetes/namespaces/storageclass.yaml:
-       kubectl -n argocd get application namespaces -o yaml | grep -A5 status"
+       Check the driver is up:
+       kubectl -n kube-system get pods -l app.kubernetes.io/name=aws-ebs-csi-driver"
 fi
 ok "default StorageClass: $default_class"
 

@@ -14,10 +14,14 @@
 ![Argo CD](https://img.shields.io/badge/Argo_CD-EF7B4D?style=for-the-badge&logo=argo&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions_CI/CD-2088FF?style=for-the-badge&logo=github-actions&logoColor=white)
 
-Elastiflix is a **production-grade, 3-tier movie-search application** (React · Node.js · Elasticsearch) wrapped in a full **DevSecOps + GitOps** delivery pipeline: every commit is tested, scanned, containerized, promoted, and rolled out by declarative manifests — with observability, secrets management, and backups included. It runs the same on a laptop (Docker Compose or Minikube) and on AWS EKS.
+Elastiflix is a **3-tier movie-search application** (React · Node.js · Elasticsearch) wrapped in a full **DevSecOps + GitOps** delivery pipeline: every commit is tested, scanned, containerized, promoted, and rolled out by declarative manifests — with observability, secrets management, and backups included.
+
+It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those two are not at the same level of maturity — see **[Deployment status](#-deployment-status)** before relying on the AWS path.
 
 > **Live traffic path:** User → NGINX Ingress → Frontend (nginx) → Backend (Express) → Elasticsearch
-> **Deployment path:** `git push` → GitHub Actions (test · scan · build) → Docker Hub → bot bumps image tags → Argo CD syncs → Kubernetes (canary)
+> **Deployment path:** `git push` → GitHub Actions (test · scan · build) → Docker Hub → **reviewed promotion PR** bumps the image digest → Argo CD syncs → Kubernetes (canary)
+>
+> CI publishes a signed, digest-pinned image and reports it. It does **not** commit to the manifests — promotion is a reviewed commit (ADR-0001).
 
 ## 📸 Application Preview
 
@@ -90,7 +94,7 @@ Elastiflix is a **production-grade, 3-tier movie-search application** (React · 
 |---|---|---|
 | **Argo CD** | Continuous delivery | Watches `HEAD` (app-of-apps: `argocd-app/elk/infra/ingress/monitoring.yaml`); automated prune + self-heal — the cluster **pulls**, nothing is `kubectl apply`ed by hand |
 | **Docker Hub** (`an619/elastiflix-*`) | Image registry | Immutable SHA-tagged images; GitOps commits the tag bump |
-| **Sealed Secrets** | Encrypted secrets in git | Redis/RabbitMQ creds are sealed (`kubernetes/infra/*-sealedsecret.yaml`); only the in-cluster controller can decrypt |
+| **Sealed Secrets** | Encrypted secrets in git | Controller is installed by `bootstrap.sh`, but the tree currently carries **no** `*-sealedsecret.yaml`: Minikube credentials are created as plain Secrets by `bootstrap.sh`. See [Deployment status](#-deployment-status) |
 | **External Secrets Operator** | Cloud secrets sync | EKS: syncs AWS Secrets Manager → K8s Secrets via **IRSA** (no static AWS keys); IRSA role scoped to `secret:elastiflix/*` |
 | **GitHub Actions** | CI/CD engine | Reusable workflows fanned out by `devsecops.yml`; all third-party actions **pinned to commit SHAs** |
 | **Elasticsearch SLM snapshots** | Backup & restore | `scripts/elasticsearch-snapshot.sh` drives the snapshot lifecycle: daily 02:30 UTC, 30-day expiry, `elastiflix-movies` only, S3 repository ([backup/DR design](docs/security/phase-6-backup-disaster-recovery.md)) |
@@ -130,7 +134,7 @@ Elastiflix is a **production-grade, 3-tier movie-search application** (React · 
 | **Terraform** | AWS: VPC, **EKS** (managed node groups), IAM/**IRSA** roles (ESO, ALB controller), **private bastion** (no public IP, SSM access, HTTP egress only for APT), EKS OIDC. `terraform fmt -check` + `validate` run in CI; Checkov is the hard gate |
 | **Ansible** | Cluster bootstrap: Helm repos → Argo CD → External Secrets Operator → ALB controller (IRSA ServiceAccount) |
 | **AWS** | EKS, EC2 bastion, IAM/IRSA, Secrets Manager, VPC/NAT, ALB |
-| **kubeseal** | Sealing infra secrets into `kubernetes/infra/*-sealedsecret.yaml` |
+| **kubeseal** | Available for sealing infra secrets into `kubernetes/infra/*-sealedsecret.yaml` — controller installed, no sealed manifests committed yet |
 
 ---
 
@@ -175,16 +179,39 @@ Argo CD UI: http://argocd.local (user `admin`; retrieve the generated password w
 
 ### 3. AWS EKS (Terraform + Ansible)
 
+> ⚠️ **Status: built and partly proven, not complete.** Read [Deployment status](#-deployment-status) first. The command sequence below is the intended path; the application tier on EKS has not been verified end to end.
+
 ```bash
 cd terraform
 terraform init && terraform apply        # VPC, EKS, IAM/IRSA, bastion
 cd ..
-ansible-playbook ansible/playbook.yml    # Argo CD, ESO, ALB controller
+./scripts/bootstrap-eks.sh               # platform: Argo CD, ESO, ALB controller, StorageClass
 ```
 
-Then sync the Argo CD applications; everything else reconciles itself. See [FROM-SCRATCH.md](FROM-SCRATCH.md).
+`bootstrap-eks.sh` applies the EKS-only objects in `kubernetes/aws/` (default `gp3` StorageClass, ESO `ClusterSecretStore`/`ExternalSecrets`, ALB Ingress) before Argo CD syncs the Applications, because the app depends on all three. See [FROM-SCRATCH.md](FROM-SCRATCH.md) and [docs/runbooks/eks-day.md](docs/runbooks/eks-day.md).
 
 ---
+
+## 🚦 Deployment status
+
+Two environments, two very different levels of proof. This table is the honest version; it is the first thing to read before quoting the project anywhere.
+
+| Area | Minikube / local | AWS EKS |
+|---|---|---|
+| **Application tier** (frontend, backend, Elasticsearch, Redis, RabbitMQ) | ✅ Implemented and verified — `scripts/verify-deployment.sh` reports `43 passed, 0 failed, 2 skipped` | ⚠️ **Not verified.** On the last build every stateful pod stayed `Pending` (`no storage class is set`) and the backend `CrashLoopBackOff`ed. Fix merged; the build has not been re-run |
+| **Infrastructure** (VPC, cluster, IAM/IRSA, node group) | n/a | ✅ `terraform apply` and `terraform destroy` both complete; 79 resources created and destroyed, no orphans |
+| **Cluster** | ✅ Single node, all workloads running | ✅ Reaches `Active` (K8s 1.35); nodes join and report `Ready` |
+| **Platform install** (Argo CD, ESO, ingress, kube-prometheus-stack) | ✅ | ✅ Installs and runs |
+| **GitOps sync** | ✅ Applications `Healthy` + `Synced` | ⚠️ Reached 6/6 `Healthy` + `Synced` on 2026-12-09; the later 1.35 rebuild left 3 `Degraded` and 1 `Missing` (CRD ordering + StorageClass) |
+| **ALB routing to the app** | n/a (ingress-nginx) | ❌ Never proven — a traffic-carrying ALB was not stood up before teardown |
+| **Search results on EKS** | ✅ | ❌ Never proven |
+| **Alert delivery** | ✅ Prometheus → Alertmanager → Mailpit, and → Mailtrap sandbox (SLO burn-rate alerts delivered) | ⚠️ Not exercised |
+| **Backup / restore** | ⚠️ SLM snapshot + S3 repository registration implemented; a full **restore** has not been rehearsed end to end | ⚠️ Not exercised |
+| **Advanced search** (semantic / hybrid / rerank) | ⚠️ Routes exist and respond; result **quality** is not measured | ⚠️ Same |
+
+**What has been torn down.** The EKS cluster no longer exists. It was built, proven as far as the table allows, and destroyed — `terraform destroy` removed all 79 resources, and teardown additionally checks the classic ELB, `elbv2` load balancers and non-`deleted` gateways that `terraform destroy` cannot see.
+
+**Known gaps, stated plainly.** EKS application tier unverified; no ALB traffic proven on EKS; `kubernetes/` Checkov runs as a hard gate but every remaining finding is suppressed at the resource with a written reason; no `*-sealedsecret.yaml` exists (Minikube uses plain Secrets from `bootstrap.sh`).
 
 ## 📂 Project layout
 

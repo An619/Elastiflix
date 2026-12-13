@@ -38,6 +38,25 @@
     aws_region: "{{ lookup('env', 'AWS_REGION') | default('us-east-2', true) }}"
     aws_account_id: "{{ lookup('env', 'AWS_ACCOUNT_ID') }}"
 
+    # The IRSA role ARNs come from Terraform outputs, never from string
+    # concatenation.
+    #
+    # The previous version built them as
+    #   arn:aws:iam::<account>:role/{{ cluster_name }}-eso-role
+    # which assumes the IAM role prefix and the EKS cluster name are the same
+    # string. They are not: terraform/variables.tf names resources with
+    # var.cluster_name ("elastiflix") and terraform/main.tf appends "-eks" to
+    # get the cluster name ("elastiflix-eks"). So the playbook annotated both
+    # ServiceAccounts with elastiflix-eks-eso-role and elastiflix-eks-alb-role,
+    # neither of which Terraform creates. The "Refuse to bootstrap the wrong
+    # cluster" assert checks the cluster name only, so both spellings pass it:
+    # the run looks healthy, and the ALB controller and ESO then fail with
+    # AccessDenied - which reads as a permissions problem rather than a typo.
+    #
+    # Terraform already exports these ARNs. Use them.
+    alb_role_arn: "{{ lookup('env', 'ALB_ROLE_ARN') }}"
+    eso_role_arn: "{{ lookup('env', 'ESO_ROLE_ARN') }}"
+
     # Chart versions. `--version` on the command line, not a moving branch.
     argocd_chart_version: "10.20.6"        # app v3.6.4
     eso_chart_version: "2.15.0"            # app v2.15.0
@@ -57,6 +76,21 @@
           then crash-loops with "AccessDenied" rather than "no role".
           Run: export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
             # NOSONAR - printed guidance, not a credential
+        quiet: true
+
+    - name: Fail early if the IRSA role ARNs are absent
+      assert:
+        that:
+          - alb_role_arn | length > 0
+          - eso_role_arn | length > 0
+        fail_msg: >-
+          ALB_ROLE_ARN and ESO_ROLE_ARN must both be set. They are Terraform
+          outputs, not values to retype - the role prefix ("elastiflix") and the
+          cluster name ("elastiflix-eks") differ, so a hand-built ARN points at
+          a role that does not exist and the failure surfaces later as
+          AccessDenied. Run:
+            export ALB_ROLE_ARN=$(terraform -chdir=terraform output -raw alb_controller_role_arn)
+            export ESO_ROLE_ARN=$(terraform -chdir=terraform output -raw eso_role_arn)
         quiet: true
 
     - name: Confirm the kubeconfig points at the expected cluster
@@ -216,7 +250,7 @@
       command: >-
         kubectl annotate serviceaccount external-secrets
         --namespace external-secrets
-        eks.amazonaws.com/role-arn=arn:aws:iam::{{ aws_account_id }}:role/{{ cluster_name }}-eso-role
+        eks.amazonaws.com/role-arn={{ eso_role_arn }}
         --overwrite
 
     # ---------------------------------------------------------------------
@@ -235,7 +269,7 @@
       command: >-
         kubectl annotate serviceaccount aws-load-balancer-controller
         --namespace kube-system
-        eks.amazonaws.com/role-arn=arn:aws:iam::{{ aws_account_id }}:role/{{ cluster_name }}-alb-role
+        eks.amazonaws.com/role-arn={{ alb_role_arn }}
         --overwrite
 
     - name: Install AWS Load Balancer Controller

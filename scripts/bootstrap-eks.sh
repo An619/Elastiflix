@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+# Bootstrap the EKS cluster - the bash equivalent of ansible/playbook.yml.
+#
+# Why this exists: Ansible cannot run as a control node on Windows, with or
+# without Git Bash. On a Windows workstation the playbook is unrunnable, and
+# the bastion Terraform builds has no tools on it either. This script does the
+# same work with only kubectl, helm and aws - the three tools a Windows
+# workstation already has.
+#
+# The playbook remains the reference implementation and CI still syntax-checks
+# it. If you change one, change the other.
+#
+# Usage, from the repository root, after `terraform apply`:
+#
+#   export AWS_REGION=us-east-2
+#   export EKS_CLUSTER_NAME=$(terraform -chdir=terraform output -raw eks_cluster_name)
+#   export ALB_ROLE_ARN=$(terraform -chdir=terraform output -raw alb_controller_role_arn)
+#   export ESO_ROLE_ARN=$(terraform -chdir=terraform output -raw eso_role_arn)
+#   aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+#   ./scripts/bootstrap-eks.sh
+#
+# Re-runnable: every helm install is `upgrade --install` and every kubectl
+# apply is idempotent.
+
+set -euo pipefail
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$REPO_ROOT"
+
+# ---------------------------------------------------------------------------
+# Pinned chart versions. These mirror ansible/playbook.yml exactly. `--version`
+# on the command line, not a moving branch: the same script installed different
+# software on different days before these were pinned, and the ALB controller
+# drifted past the v2.7.2 IAM policy vendored in terraform/policies/.
+# ---------------------------------------------------------------------------
+ARGOCD_CHART_VERSION="10.20.6"        # app v3.6.4
+ESO_CHART_VERSION="2.15.0"            # app v2.15.0
+ROLLOUTS_CHART_VERSION="2.43.12"      # app v1.10.2
+ALB_CHART_VERSION="1.7.2"             # app v2.7.2
+FALCO_CHART_VERSION="9.2.2"
+INGRESS_NGINX_CHART_VERSION="4.15.1"  # app v1.15.1
+
+say()  { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
+ok()   { printf '    \033[32mok\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Preconditions
+# ---------------------------------------------------------------------------
+say "Checking environment"
+
+: "${AWS_REGION:?AWS_REGION is not set. Run: export AWS_REGION=us-east-2}"
+: "${EKS_CLUSTER_NAME:?EKS_CLUSTER_NAME is not set. Run: export EKS_CLUSTER_NAME=\$(terraform -chdir=terraform output -raw eks_cluster_name)}"
+: "${AWS_ACCOUNT_ID:=$(aws sts get-caller-identity --query Account --output text)}"
+
+# The role ARNs come from Terraform, never from string concatenation.
+#
+# Terraform names IAM resources with var.cluster_name ("elastiflix") and the
+# cluster with "${var.cluster_name}-eks" ("elastiflix-eks"). Building the ARN
+# as role/${EKS_CLUSTER_NAME}-eso-role therefore points at a role that does not
+# exist. The annotate succeeds; the controller then fails with AccessDenied,
+# which reads as a permissions problem rather than a typo.
+: "${ALB_ROLE_ARN:?ALB_ROLE_ARN is not set. Run: export ALB_ROLE_ARN=\$(terraform -chdir=terraform output -raw alb_controller_role_arn)}"
+: "${ESO_ROLE_ARN:?ESO_ROLE_ARN is not set. Run: export ESO_ROLE_ARN=\$(terraform -chdir=terraform output -raw eso_role_arn)}"
+
+for tool in kubectl helm aws; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool not on PATH"
+done
+
+CURRENT_CONTEXT=$(kubectl config current-context)
+case "$CURRENT_CONTEXT" in
+  *"$EKS_CLUSTER_NAME"*) ok "kubeconfig context: $CURRENT_CONTEXT" ;;
+  *) die "kubeconfig context is '$CURRENT_CONTEXT', which does not contain '$EKS_CLUSTER_NAME'.
+       Run: aws eks update-kubeconfig --region $AWS_REGION --name $EKS_CLUSTER_NAME" ;;
+esac
+
+ok "account $AWS_ACCOUNT_ID, region $AWS_REGION"
+
+# ---------------------------------------------------------------------------
+# Secrets Manager - AWS API only, no cluster access needed
+# ---------------------------------------------------------------------------
+# ESO copies values *from* Secrets Manager. If the source secret is absent, the
+# ExternalSecret reports SecretSyncedError and creates nothing; the failure only
+# shows up as a pod stuck in ContainerCreating while every Argo Application
+# still reports Synced.
+#
+# Created only when missing, so a re-run never rotates a password out from
+# under a running database.
+say "Ensuring database secrets exist in Secrets Manager"
+
+ensure_secret() {
+  local name="$1" key="$2"
+  if aws secretsmanager describe-secret --region "$AWS_REGION" --secret-id "$name" >/dev/null 2>&1; then
+    ok "$name already exists (password untouched)"
+    return
+  fi
+  # ASCII-only random, 32 chars. The ExternalSecrets read `.property`
+  # redis-password / rabbitmq-password out of a JSON document, so a bare string
+  # here would sync an empty value.
+  local password
+  password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)
+  aws secretsmanager create-secret \
+    --region "$AWS_REGION" \
+    --name "$name" \
+    --secret-string "{\"$key\":\"$password\"}" >/dev/null
+  unset password
+  ok "created $name (password not shown)"
+}
+
+ensure_secret "elastiflix/redis" "redis-password"
+ensure_secret "elastiflix/rabbitmq" "rabbitmq-password"
+
+# ---------------------------------------------------------------------------
+# Helm repositories
+# ---------------------------------------------------------------------------
+say "Adding Helm repositories"
+# --force-update rather than matching an "already exists" string: helm prints
+# that to stdout, so testing stderr never fired.
+add_repo() {
+  helm repo add "$1" "$2" --force-update >/dev/null
+  ok "$1"
+}
+add_repo argo             https://argoproj.github.io/argo-helm
+add_repo external-secrets https://charts.external-secrets.io
+add_repo eks              https://aws.github.io/eks-charts
+add_repo falcosecurity    https://falcosecurity.github.io/charts
+add_repo ingress-nginx    https://kubernetes.github.io/ingress-nginx
+helm repo update >/dev/null
+ok "repos updated"
+
+# ---------------------------------------------------------------------------
+# Platform charts
+# ---------------------------------------------------------------------------
+# bootstrap.sh sets server.insecure for Minikube because there is no TLS in
+# front of it there. On EKS the ALB terminates TLS, so the same patch would be
+# a downgrade, not a convenience. Deliberately absent here too.
+
+say "Installing Argo CD $ARGOCD_CHART_VERSION"
+helm upgrade --install argocd argo/argo-cd \
+  --namespace argocd --create-namespace \
+  --version "$ARGOCD_CHART_VERSION" \
+  --wait --timeout 10m >/dev/null
+ok "argocd"
+
+# Minikube gets ingress-nginx from `minikube addons enable ingress`. EKS does
+# not, and every Ingress in this repository declares ingressClassName: nginx.
+# Without the controller those objects are created, report a status, and route
+# nothing - the ALB serves its own 404.
+say "Installing ingress-nginx $INGRESS_NGINX_CHART_VERSION"
+helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+  --namespace ingress-nginx --create-namespace \
+  --version "$INGRESS_NGINX_CHART_VERSION" \
+  --wait --timeout 10m >/dev/null
+ok "ingress-nginx"
+
+say "Installing Argo Rollouts $ROLLOUTS_CHART_VERSION"
+helm upgrade --install argo-rollouts argo/argo-rollouts \
+  --namespace argo-rollouts --create-namespace \
+  --version "$ROLLOUTS_CHART_VERSION" \
+  --wait --timeout 10m >/dev/null
+ok "argo-rollouts"
+
+say "Installing External Secrets Operator $ESO_CHART_VERSION"
+helm upgrade --install external-secrets external-secrets/external-secrets \
+  --namespace external-secrets --create-namespace \
+  --version "$ESO_CHART_VERSION" \
+  --wait --timeout 10m >/dev/null
+ok "external-secrets"
+
+# The ClusterSecretStore authenticates as the ServiceAccount named in
+# terraform/eks.tf: namespace_service_accounts = ["external-secrets:external-secrets"].
+# Renaming the release renames the SA and breaks the IRSA trust policy
+# silently - the store then reports "could not get secret" with no mention of IAM.
+say "Annotating the External Secrets ServiceAccount with its IRSA role"
+kubectl annotate serviceaccount external-secrets \
+  --namespace external-secrets \
+  "eks.amazonaws.com/role-arn=${ESO_ROLE_ARN}" \
+  --overwrite >/dev/null
+ok "eso IRSA"
+
+# serviceAccount.create=false so the chart uses the IRSA-annotated SA below.
+# Without it the controller pods crash-loop with "serviceaccount not found".
+say "Creating the AWS Load Balancer Controller ServiceAccount"
+kubectl create serviceaccount aws-load-balancer-controller \
+  --namespace kube-system \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl annotate serviceaccount aws-load-balancer-controller \
+  --namespace kube-system \
+  "eks.amazonaws.com/role-arn=${ALB_ROLE_ARN}" \
+  --overwrite >/dev/null
+ok "alb IRSA"
+
+say "Installing AWS Load Balancer Controller $ALB_CHART_VERSION"
+helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller \
+  --namespace kube-system \
+  --version "$ALB_CHART_VERSION" \
+  --set clusterName="$EKS_CLUSTER_NAME" \
+  --set region="$AWS_REGION" \
+  --set serviceAccount.create=false \
+  --set serviceAccount.name=aws-load-balancer-controller \
+  --wait --timeout 10m >/dev/null
+ok "aws-load-balancer-controller"
+
+# bootstrap.sh installs Falco with driver.kind=modern_ebpf. That does not carry
+# over: managed nodes run Bottlerocket or Amazon Linux 2023, neither of which
+# lets the chart load a module the way Minikube's kernel does. The chart's
+# default driver is what actually starts here.
+say "Installing Falco $FALCO_CHART_VERSION"
+helm upgrade --install falco falcosecurity/falco \
+  --namespace falco --create-namespace \
+  --version "$FALCO_CHART_VERSION" \
+  --set tty=true \
+  --wait --timeout 10m >/dev/null
+ok "falco"
+
+# ---------------------------------------------------------------------------
+# GitOps: projects, namespaces, Applications
+# ---------------------------------------------------------------------------
+# Without this the cluster runs Argo CD with zero Applications: every pod is
+# healthy and nothing is deployed.
+
+say "Applying namespaces with their Pod Security labels"
+kubectl apply -f kubernetes/namespaces/namespaces.yaml >/dev/null
+ok "namespaces"
+
+# Both AppProjects. The monitoring Application targets project
+# monitoring-stack, and Argo CD rejects an Application whose project does not
+# exist - it surfaces as InvalidSpecError, not as "project missing".
+say "Applying AppProjects"
+kubectl apply -f kubernetes/argocd-project.yaml >/dev/null
+kubectl apply -f kubernetes/argocd-project-monitoring.yaml >/dev/null
+ok "projects"
+
+# Ordering matters for the first sync: `namespaces` creates the namespaces the
+# workload Applications deploy into. Argo CD tolerates the others syncing
+# first, but the failure appears as a burst of "namespace not found" retries.
+say "Applying the namespaces Application first"
+kubectl apply -f kubernetes/argocd-namespaces.yaml >/dev/null
+kubectl -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
+  application/namespaces --timeout=180s >/dev/null
+ok "namespaces Application Synced"
+
+# ESO needs those namespaces before it can write a Secret into any of them.
+say "Applying the ESO ClusterSecretStore and ExternalSecrets"
+kubectl apply -f kubernetes/aws/eso.yaml >/dev/null
+
+# kubernetes/infra mounts redis-secret and rabbitmq-secret, and no Secret
+# manifest exists anywhere in Git. On Minikube bootstrap.sh creates them
+# locally; on EKS they can only come from ESO. Nothing applied eso.yaml before,
+# so the mounts had no object to bind to and both pods sat in
+# ContainerCreating while every Argo Application reported Synced.
+say "Waiting for redis-secret and rabbitmq-secret (up to 5 minutes)"
+for secret in redis-secret rabbitmq-secret; do
+  for attempt in $(seq 1 30); do
+    if kubectl -n infra get secret "$secret" >/dev/null 2>&1; then
+      ok "$secret"
+      break
+    fi
+    if [ "$attempt" -eq 30 ]; then
+      die "secret $secret did not appear. Check:
+       kubectl -n external-secrets get pods
+       kubectl -n infra describe externalsecret $secret"
+    fi
+    sleep 10
+  done
+done
+
+say "Applying the remaining Applications"
+for app in \
+  argocd-app.yaml \
+  argocd-infra.yaml \
+  argocd-elk.yaml \
+  argocd-monitoring.yaml \
+  argocd-monitoring-objects.yaml
+do
+  kubectl apply -f "kubernetes/$app" >/dev/null
+  ok "$app"
+done
+
+# The Ingress is deliberately last: the AWS Load Balancer Controller turns it
+# into a real ALB, which is billable from that moment and takes ~2 minutes.
+say "Applying the ingress Application (this creates the billable ALB)"
+kubectl apply -f kubernetes/argocd-ingress.yaml >/dev/null
+ok "argocd-ingress.yaml"
+
+# ---------------------------------------------------------------------------
+# Report, do not assume
+# ---------------------------------------------------------------------------
+say "Applications"
+kubectl -n argocd get applications -o wide || true
+
+printf '\n\033[32mBootstrap complete.\033[0m\n\n'
+printf 'Next:\n'
+printf '  kubectl -n argocd get applications        # expect 6 Synced/Healthy\n'
+printf '  ./scripts/verify-deployment.sh            # end-to-end verification\n'
+printf '\n'
+printf 'Before you close the laptop, tear down: docs/runbooks/eks-day.md phase 7.\n'

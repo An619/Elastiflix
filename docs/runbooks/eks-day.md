@@ -607,6 +607,77 @@ search path was not, because its backing services never scheduled.
 
 ---
 
+## 6a. "It says Degraded — why?" (the diagnosis to run, in order)
+
+Argo CD reports **two independent things** and conflating them wastes time:
+
+- **SYNC STATUS** — does the cluster match Git? `Synced` = nothing left to
+  apply. `OutOfSync` = Git and cluster disagree. `Missing` = the resource does
+  not exist at all.
+- **HEALTH STATUS** — are the objects that *do* exist actually working?
+  `Degraded` = something exists but is not healthy.
+
+So **`Synced` + `Degraded` is not a contradiction**: the manifest was applied
+correctly and the pod it describes will not run. **`Missing` is a different
+fault** — usually an API group that does not exist yet, so the object was never
+created.
+
+### Step 1 — read the Application's own message
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
+```
+
+This names the cause more often than anything else. `failed to discover server
+resources for group version X` means a CRD is absent. `namespace not found`
+means sync ordering.
+
+### Step 2 — find which resource is unhealthy
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{range .status.resources[*]}{.kind}/{.name} {.health.status}{"\n"}{end}' \
+  | grep -v Healthy
+```
+
+### Step 3 — read events on the object it names
+
+```bash
+kubectl -n <ns> describe pod <pod> | sed -n '/Events:/,$p'
+kubectl -n <ns> describe pvc <pvc> | sed -n '/Events:/,$p'
+```
+
+**The event is the answer.** `FailedBinding … no storage class is set` is a
+complete diagnosis in one line.
+
+### The four states seen on 2026-12-13 and what each actually was
+
+| Argo said | Real cause | Command that proved it |
+|---|---|---|
+| `Synced/Degraded` ×3 | No StorageClass → PVCs unbound → ES/Redis/RabbitMQ Pending → backend CrashLoop | `describe pvc` → `FailedBinding`, x162 |
+| `Missing` + `Sync failed` | `skipCrds: true` meant the `monitoring.coreos.com` CRDs never existed | `kubectl get crd \| grep -c monitoring.coreos.com` → 0 |
+| `Healthy` + `Sync failed` | Chart's `alertmanager-config` Secret absent (`useExistingSecret: true`) | `describe pod` → `Init:0/1` |
+| `OutOfSync` | Correctly refusing to sync before the CRDs existed | n/a — resolved |
+
+**None of the four was an Argo CD fault.** In every case Argo reported accurately
+and the repository was wrong.
+
+### Step 4 — the fix, and how to know it worked
+
+```bash
+kubectl -n argocd get application <name> \
+  -o jsonpath='{.status.sync.status} {.status.health.status}{"\n"}'
+```
+
+`SelfHeal` will revert `kubectl patch` and `kubectl edit` on Git-managed
+objects. **Edit the repository, or `kubectl apply` the file the Application
+reads** — a one-off `patch` is a demonstration, not a fix, and it will
+disappear. If you need a live patch to survive long enough to observe, set
+`spec.syncPolicy.automated` to `null` first and restore it afterwards.
+
+---
+
 ## 7. Teardown — **do not close the laptop before this**
 
 **Run these in order.** `terraform destroy` removes what Terraform created. It

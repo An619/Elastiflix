@@ -188,7 +188,7 @@ cd ..
 ./scripts/bootstrap-eks.sh               # platform: Argo CD, ESO, ALB controller, StorageClass
 ```
 
-`bootstrap-eks.sh` applies the EKS-only objects in `kubernetes/aws/` (default `gp3` StorageClass, ESO `ClusterSecretStore`/`ExternalSecrets`, ALB Ingress) before Argo CD syncs the Applications, because the app depends on all three. See [FROM-SCRATCH.md](FROM-SCRATCH.md) and [docs/runbooks/eks-day.md](docs/runbooks/eks-day.md).
+`bootstrap-eks.sh` applies the EKS-only objects in `kubernetes/aws/` (default `gp3` StorageClass, ESO `ClusterSecretStore`/`ExternalSecrets`) before Argo CD syncs the Applications, because the app depends on both. The third file, `ingress-aws.yaml` (internal ALB), is **opt-in** — `CREATE_ALB_INGRESS=1 ./scripts/bootstrap-eks.sh` — because an ALB is billed hourly and is not Terraform's object, so it survives `terraform destroy`. Without it the app is served by ingress-nginx on a cluster-internal address. See [FROM-SCRATCH.md](FROM-SCRATCH.md) and [docs/runbooks/eks-day.md](docs/runbooks/eks-day.md).
 
 ---
 

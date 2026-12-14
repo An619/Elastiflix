@@ -142,6 +142,44 @@ Captured ones are ticked and filed under `screenshots/rebuild/`.
 
 Items 13 and 14 are the ones that cannot be recovered without paying again.
 
+### Kibana, and a number I had wrong
+
+`rebuild/10-kibana-search-overview.png` is the five logging panels rendering live
+traffic: searches per 30s, top terms, latency, median results. It only works
+because the loader Job finally wrote the two index patterns that every panel
+references - see `rebuild/` capture notes below.
+
+`rebuild/11-kibana-movie-catalogue.png` settles something I got wrong twice. The
+panel reads **6,959**, not 60,596. The 60,596 from `_cat/indices` is total document
+count including nested/reindexed copies; the dashboard counts distinct movies. So
+the runbook's original `6959` was correct and my "60,596" correction was wrong -
+the two numbers measure different things and both are right.
+
+That is worth keeping in the deck rather than tidying away: a count that disagrees
+with a doc is often a definition mismatch, not an error, and the fix is to say
+which question you are answering.
+
+### The two Kibana panels that are honest about being unpopulated
+
+`Zero-result searches` renders **N/A**, and `Median results returned` shows 22 but
+would show N/A too if no search had matched. N/A is the panel correctly saying
+"nothing to aggregate", which is different from a broken panel - and it is the
+result of the deliberate misses never being sent. Send a handful of searches for
+terms that match nothing and the panel fills:
+
+```bash
+for term in zzzznotamovie qqqqxyz; do
+  curl -s -o /dev/null -X POST "http://localhost:17700/api/search" \
+    -H 'Content-Type: application/json' \
+    -d "{\"state\":{\"searchTerm\":\"$term\"},\"queryConfig\":{}}"
+done
+```
+
+Leave it as N/A in the deck without that, and say so: "no zero-result traffic was
+generated" is a true sentence. Readers who see a red N/A tile and no explanation
+will assume the dashboard is broken."
+
+
 ### Captured, and the finding attached to one of them
 
 `rebuild/04-...` is two screenshots in one: capacity is correct, and

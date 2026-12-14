@@ -168,7 +168,10 @@ module "eks" {
     }
   }
 
-  # Allow the nodes to access ECR and other AWS services
+  # Allow node-to-node traffic and the API-server Service proxy path to
+  # Prometheus. EKS's API server proxies directly to the endpoint Pod IP:9090,
+  # which needs control-plane SG -> node SG ingress on that port. Do not expose
+  # Prometheus to public CIDRs.
   node_security_group_additional_rules = {
     ingress_self_all = {
       description = "Node to node all ports/protocols"
@@ -177,6 +180,14 @@ module "eks" {
       to_port     = 0
       type        = "ingress"
       self        = true
+    }
+    ingress_prometheus_api_server_proxy = {
+      description                   = "Allow EKS API server Service proxy to Prometheus"
+      protocol                      = "tcp"
+      from_port                     = 9090
+      to_port                       = 9090
+      type                          = "ingress"
+      source_cluster_security_group = true
     }
   }
 

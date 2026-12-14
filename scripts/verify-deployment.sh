@@ -184,7 +184,36 @@ check "namespace ${NS_ELK} exists"      kubectl get namespace "$NS_ELK"
 check "namespace ${NS_MON} exists"      kubectl get namespace "$NS_MON"
 check "Argo CD is installed"            kubectl -n "$NS_ARGOCD" get deployment argocd-server
 check "Argo Rollouts controller running" kubectl -n argo-rollouts get deployment argo-rollouts
-check "CNI enforces NetworkPolicy (calico)" kubectl -n kube-system get pods -l k8s-app=calico-node
+# EKS uses the AWS VPC CNI NetworkPolicy agent; Minikube uses Calico. `kubectl
+# get pods` exits zero even when its selector matches nothing, so check the
+# DaemonSet's actual ready/desired count and the platform-specific agent.
+if [[ "$CONTEXT" == *eks* ]]; then
+  cni_containers=$(kubectl -n kube-system get ds aws-node \
+    -o jsonpath='{.spec.template.spec.containers[*].name}' 2>/dev/null)
+  cni_ready=$(kubectl -n kube-system get ds aws-node \
+    -o jsonpath='{.status.numberReady}/{.status.desiredNumberScheduled}' 2>/dev/null)
+  ready=${cni_ready%%/*}
+  desired=${cni_ready#*/}
+  if [[ "$cni_containers" == *aws-eks-nodeagent* ]] \
+      && [[ "$ready" =~ ^[0-9]+$ ]] && [[ "$desired" =~ ^[0-9]+$ ]] \
+      && (( ready > 0 && ready == desired )); then
+    record PASS "AWS VPC CNI NetworkPolicy agent running" "${cni_ready} aws-eks-nodeagent"
+  else
+    record FAIL "AWS VPC CNI NetworkPolicy agent running" \
+      "aws-node ${cni_ready:-unavailable}; containers: ${cni_containers:-unavailable}"
+  fi
+else
+  cni_ready=$(kubectl -n kube-system get ds calico-node \
+    -o jsonpath='{.status.numberReady}/{.status.desiredNumberScheduled}' 2>/dev/null)
+  ready=${cni_ready%%/*}
+  desired=${cni_ready#*/}
+  if [[ "$ready" =~ ^[0-9]+$ ]] && [[ "$desired" =~ ^[0-9]+$ ]] \
+      && (( ready > 0 && ready == desired )); then
+    record PASS "Calico NetworkPolicy agent running" "$cni_ready"
+  else
+    record FAIL "Calico NetworkPolicy agent running" "calico-node ${cni_ready:-unavailable}"
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 section "2. Workloads are actually running (not merely created)"
@@ -466,12 +495,13 @@ prom_probe() {
 #   the Service or its port name is wrong  -> a manifest defect
 #   the endpoint has no addresses          -> Prometheus is not scheduled
 #   Forbidden                              -> caller's RBAC
-#   timeout                                -> the API server cannot reach the pod
-#                                             (VPC CNI network policy is on,
-#                                             enableNetworkPolicy="true" in
-#                                             terraform/main.tf), so read
-#                                             Prometheus from inside the network
-#                                             with port-forward and re-check
+#   timeout                                -> the API-server Service proxy cannot
+#                                             reach the Pod IP. On EKS, check the
+#                                             EKS control-plane-to-endpoint path.
+#                                             Check node-SG ingress from the EKS
+#                                             cluster SG on TCP/9090. Port-forward
+#                                             diagnoses Prometheus health but does
+#                                             not test this proxy path.
 prom_diagnose() { # sets PROM_DIAG
   local svc ep
   svc=$(kubectl -n "$NS_MON" get svc monitoring-kube-prometheus-prometheus \
@@ -493,7 +523,11 @@ prom_diagnose() { # sets PROM_DIAG
   case "${PROM_LAST_ERROR}" in
     *Forbidden*)      PROM_DIAG="API server said Forbidden - the caller lacks services/proxy access" ;;
     *timed\ out*|*timeout*)
-      PROM_DIAG="API server could not reach the pod at ${ep}:9090 (timeout) - reach Prometheus another way: kubectl -n ${NS_MON} port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090, then re-check" ;;
+      if [[ "$CONTEXT" == *eks* ]]; then
+        PROM_DIAG="API-server Service proxy timed out reaching ${ep}:9090 - check node security-group ingress from the EKS cluster security group on TCP/9090; port-forward can diagnose Prometheus but does not test this proxy path"
+      else
+        PROM_DIAG="API-server Service proxy timed out reaching ${ep}:9090 - port-forward can diagnose Prometheus but does not test this proxy path"
+      fi ;;
     *) PROM_DIAG="endpoint ${ep} is present but the proxy call failed: ${PROM_LAST_ERROR}" ;;
   esac
 }

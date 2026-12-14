@@ -73,7 +73,16 @@ esac
 [[ "$args" == *"get namespace"* ]] && exit 0
 [[ "$args" == *"get deployment argocd-server"* ]] && exit 0
 [[ "$args" == *"get deployment argo-rollouts"* ]] && exit 0
-[[ "$args" == *"k8s-app=calico-node"* ]] && { echo "pod/calico-node-abc"; exit 0; }
+if [[ "$args" == *"get ds aws-node"* ]]; then
+  case "$args" in
+    *".spec.template.spec.containers"*) echo "${FAKE_CNI_CONTAINERS-aws-node aws-eks-nodeagent}" ;;
+    *".status.numberReady"*) echo "${FAKE_CNI_READY-2/2}" ;;
+  esac
+  exit 0
+fi
+if [[ "$args" == *"get ds calico-node"* ]]; then
+  echo "${FAKE_CNI_CALICO_READY-1/1}"; exit 0
+fi
 
 if [[ "$args" == *"--field-selector=status.phase=Running -o name"* ]]; then
   if [ "$mode" = "broken" ] && [[ "$args" == *"app=logstash"* ]]; then exit 0; fi
@@ -291,6 +300,38 @@ class VerifyDeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Deployment is WORKING", result.stdout)
         self.assertNotIn("FAIL", result.stdout)
+
+    def test_eks_checks_the_vpc_cni_network_policy_agent_not_calico(self):
+        env = dict(self.env, FAKE_MODE="healthy",
+                   FAKE_CONTEXT="arn:aws:eks:us-east-2:123456789012:cluster/test")
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        check = next(c for c in payload["checks"] if "NetworkPolicy agent" in c["name"])
+        self.assertEqual(check["status"], "PASS", check)
+        self.assertIn("AWS VPC CNI", check["name"])
+        self.assertIn("aws-eks-nodeagent", check["evidence"])
+
+    def test_eks_missing_vpc_cni_policy_agent_fails(self):
+        env = dict(self.env, FAKE_MODE="healthy",
+                   FAKE_CONTEXT="arn:aws:eks:us-east-2:123456789012:cluster/test",
+                   FAKE_CNI_CONTAINERS="aws-node")
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        check = next(c for c in payload["checks"] if "NetworkPolicy agent" in c["name"])
+        self.assertEqual(check["status"], "FAIL", check)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_missing_calico_daemonset_is_not_a_pass(self):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_CONTEXT="minikube",
+                   FAKE_CNI_CALICO_READY="0/1")
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        check = next(c for c in payload["checks"] if "Calico NetworkPolicy agent" in c["name"])
+        self.assertEqual(check["status"], "FAIL", check)
+        self.assertNotEqual(result.returncode, 0)
 
     # --- name resolution must not depend on getent --------------------------
     #
@@ -625,10 +666,22 @@ class VerifyDeploymentTests(unittest.TestCase):
                 return check
         return None
 
-    def test_unreachable_prometheus_names_the_port_forward(self):
+    def test_unreachable_prometheus_says_port_forward_is_diagnostic_only(self):
         check = self._prom_evidence({"FAKE_PROM": "timeout"})
         self.assertEqual(check["status"], "SKIP", check)
-        self.assertIn("port-forward", check["evidence"])
+        self.assertIn("port-forward can diagnose", check["evidence"])
+        self.assertIn("does not test this proxy path", check["evidence"])
+
+    def test_eks_prometheus_timeout_names_the_observed_node_sg_path(self):
+        check = self._prom_evidence({
+            "FAKE_PROM": "timeout",
+            "FAKE_CONTEXT": "arn:aws:eks:us-east-2:123456789012:cluster/test",
+        })
+        self.assertEqual(check["status"], "SKIP", check)
+        self.assertIn("node security-group ingress", check["evidence"])
+        self.assertIn("EKS cluster security group", check["evidence"])
+        self.assertIn("TCP/9090", check["evidence"])
+        self.assertIn("does not test this proxy path", check["evidence"])
 
     def test_missing_http_port_is_named_rather_than_blamed_on_the_network(self):
         """The proxy path spells the port name http; a renamed port is a manifest bug."""

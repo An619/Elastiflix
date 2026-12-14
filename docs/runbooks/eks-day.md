@@ -989,6 +989,7 @@ there.**
 | `ImagePullBackOff` | pinned tag mismatch | `kubectl -n elastiflix describe pod … \| grep Image:` |
 | Every NetworkPolicy ignored | VPC CNI without network policy | `kubectl -n kube-system get ds aws-node -o yaml \| grep ENABLE_NETWORK_POLICY` |
 | Canary analysis errors `no such host` | Prometheus service name differs | `kubectl -n monitoring get svc \| grep prometheus` |
+| EKS Prometheus API proxy times out but port-forward works | node SG ingress from the EKS cluster SG is missing TCP/9090 | Terraform EKS module rule `node_security_group_additional_rules.ingress_prometheus_api_server_proxy`; cluster-SG-only, never `0.0.0.0/0` |
 | Canary aborts immediately | Prometheus has no data — fails closed | §3.1, then the phase-4 sequence |
 | Helm release times out at 10m | Helm 4 `--wait` waits on CRs | §2.4 — check pods, re-run |
 | `terraform destroy` refuses on the VPC | ALB or ENIs still present | §7.1, then retry |

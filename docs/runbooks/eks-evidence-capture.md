@@ -274,3 +274,117 @@ abort             = Updated 0, Ready 2, Available 2
 teardown          = no clusters, no ALBs, no available volumes
 cost              = $______
 ```
+
+---
+
+## The deck set — one pass, in this order
+
+The exact list to capture for the interview deck. Run these in one sitting while
+everything is healthy, **before** teardown. Order matters: cluster-level first,
+then the app, then the tools, then teardown.
+
+Save as `NN-<name>.png` in `~/Desktop/elastiflix-eks-evidence` so filename order
+equals narrative order.
+
+### Cluster state
+
+```bash
+kubectl get nodes -o wide
+```
+Capture `INTERNAL-IP`, the kernel and `CONTAINER-RUNTIME`, not just the
+`Ready` column — a screenshot of four `Ready` words proves very little on its
+own.
+
+```bash
+kubectl get pods -A -o wide
+kubectl get pods -A --sort-by='.status.phase'     # Pending first, if any
+kubectl get pods -A | awk 'NR>1 {print $4}' | sort | uniq -c
+```
+The last line is the one worth pasting into notes: `Running 41`, `Completed 3`.
+A full screen of `Running` is the screenshot; the count is the evidence.
+
+```bash
+kubectl get svc -A
+```
+**Every `EXTERNAL-IP` except the ALB must read `<none>`.** If the ingress-nginx
+controller Service says `LoadBalancer` with a hostname, that is the duplicate-ELB
+bug from 2026-12-13 — you are paying for a second load balancer and
+`terraform destroy` cannot see it. Note the column, then fix it, then re-capture.
+
+```bash
+kubectl get ingress -A
+```
+`ingress-aws.yaml` is applied by `bootstrap-eks.sh` and is not synced by Argo. If
+the ADDRESS column is empty after 5 minutes, the ALB controller has not
+reconciled — do not capture an empty ADDRESS and call it done.
+
+```bash
+kubectl get deploy,statefulset,rollout -n elastiflix
+kubectl get deploy -n elastiflix -o wide
+```
+Expect the frontend as an **Argo Rollout**, the backend as a **Deployment**, both
+`2/2` READY. The `rollout` line is what shows the canary mechanism is real.
+
+### The three that prove the StorageClass fix
+
+This is the whole point of the rebuild. Capture all three, the third one last:
+
+```bash
+kubectl get pvc -A                       # every claim must say Bound
+kubectl get sc                           # gp3 must show (default)
+kubectl get pv -o wide                   # Bound, Retain/Delete, the EBS volume ID
+```
+
+If `pvc -A` shows `Pending`, **stop and fix before capturing anything else** —
+every downstream screenshot will be of a broken application. Then capture **C5**
+(the EBS volume in the AWS console) before teardown; it cannot be recreated.
+
+### The application
+
+Open the ALB DNS name from `kubectl get ingress -A` in a browser, over HTTP
+(there is no certificate), and search for `matrix`.
+
+Capture: results rendered in the UI, **and** the browser address bar showing the
+ALB hostname — otherwise the screenshot does not prove it came from AWS.
+
+Then the advanced routes, one curl each, so you know before you claim:
+
+```bash
+ALB=$(kubectl -n elastiflix get ingress elastiflix -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+curl -s "http://$ALB/api/search?q=matrix"     | head -c 400
+curl -s "http://$ALB/api/semantic/search?q=matrix" | head -c 400
+```
+Lexical will return results. **Semantic, hybrid and rerank may not** — they need
+the ELSER/E5 inference pipelines deployed and the models loaded. If they return
+errors or empty, say so; do not caption a broken route as working.
+
+### The tooling
+
+| What | Where | Note |
+|---|---|---|
+| **GitHub Actions, green** | a *successful* full run on `main`, all six gates ✓ and `docker-push` ✓ | Not a PR run and not a red run. The deck currently can only show a red one, because that is all that exists. |
+| **Docker Hub** | `an619/elastiflix-frontend` and `-backend`, Tags tab | Show two tags that are **40-char commit SHAs**. A `latest` tag is not evidence of immutable tagging. |
+| **Argo CD** | Applications list, 6/6 `Healthy` + `Synced` | Prefer the fuller view over the cropped one. |
+| **Grafana** | a cluster dashboard, and one panel with a real series | |
+| **Kibana** | Discover over `filebeat-*`, a non-zero hit count | An empty Kibana view proves logging is configured, not that logs arrived. |
+
+### Teardown
+
+`N1`–`N4` above. Then the four AWS-only items — **A4, C3, C4, C5** — must already
+be captured. Check the folder against this list before you type `terraform destroy`.
+
+---
+
+## Before you tear down
+
+Read this list out loud and tick each one. Every item here has been missed at
+least once and cost a rebuild:
+
+- ☐ `C3` IRSA annotated ServiceAccount
+- ☐ `C4` ALB hostname, and evidence it carries traffic
+- ☐ `C5` EBS volume in the console, tied to a `Bound` PVC
+- ☐ `A4` VPC resource map
+- ☐ application UI with the ALB hostname visible in the address bar
+- ☐ Kibana showing a **non-zero** document count
+- ☐ Docker Hub tags that are commit SHAs
+- ☐ one **successful** GitHub Actions run

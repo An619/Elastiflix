@@ -63,7 +63,11 @@ args="$*"
 
 case "$args" in
   "cluster-info") exit 0 ;;
-  "config current-context") echo "fake-context"; exit 0 ;;
+  # FAKE_CONTEXT lets a test choose the context name. Section 6 branches on
+  # whether it contains "eks", so a hardcoded "fake-context" made the EKS path
+  # untestable - which is how a skip guarded by a condition that was never true
+  # reached main.
+  "config current-context") echo "${FAKE_CONTEXT:-fake-context}"; exit 0 ;;
 esac
 
 [[ "$args" == *"get namespace"* ]] && exit 0
@@ -574,6 +578,46 @@ class VerifyDeploymentTests(unittest.TestCase):
         statuses = [c["status"] for c in payload["checks"]]
         self.assertEqual(statuses.count("PASS"), payload["passed"])
         self.assertEqual(statuses.count("SKIP"), payload["skipped"])
+
+    # --- the EKS ingress skip must be REACHABLE ----------------------------
+    #
+    # Section 6 skips the host-answer check on EKS, because an internal-scheme
+    # ALB is unreachable from the host. The guard was
+    # `[[ -z "${INGRESS_URL:-}" ]]`, tested ~280 lines after
+    # INGRESS_URL="${INGRESS_URL:-http://elastiflix.local/}" had already filled
+    # it in - so it was never true, the skip never fired, and an EKS run of a
+    # correct cluster still reported "port 80 is answered by IIS".
+    #
+    # No test caught it, because none asserted the skip could fire at all. A
+    # dead branch and a working branch produce identical output when the test
+    # only ever exercises the other one. These two tests assert both directions.
+
+    def _ingress_status(self, context, ingress_url_env):
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_CONTEXT=context)
+        if ingress_url_env is None:
+            env.pop("INGRESS_URL", None)   # operator chose nothing
+        else:
+            env["INGRESS_URL"] = ingress_url_env
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        for check in payload["checks"]:
+            if "answers on the host" in check["name"]:
+                return check
+        return None
+
+    def test_eks_with_no_ingress_url_skips_the_host_check(self):
+        check = self._ingress_status("arn:aws:eks:us-east-2:123456789012:cluster/x", None)
+        self.assertIsNotNone(check)
+        self.assertEqual(check["status"], "SKIP", check)
+        self.assertIn("EKS", check["evidence"])
+
+    def test_eks_with_an_explicit_ingress_url_is_still_checked(self):
+        """Choosing a URL is a deliberate act - refusing to test it would be worse."""
+        check = self._ingress_status("arn:aws:eks:us-east-2:123456789012:cluster/x",
+                                     "http://elastiflix.local:60166/")
+        self.assertIsNotNone(check)
+        self.assertNotEqual(check["status"], "SKIP", check)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,18 @@ ES_INDEX="elastiflix-movies"
 # Where the ingress is expected to answer on this machine. The default is the
 # documented URL; override it when the ingress is reached through a NodePort
 # forward, e.g. INGRESS_URL=http://elastiflix.local:60166/
+#
+# WAS_SET has to be captured BEFORE the default is applied. Section 6 used to
+# test `[[ -z "${INGRESS_URL:-}" ]]` to mean "the operator did not choose a URL",
+# but by that point the line above had already filled it in, so the test was
+# never true and the EKS skip it guarded was unreachable - my own bug, written
+# and shipped in the same commit. A defaulted variable cannot answer whether it
+# was defaulted; the fact has to be recorded when it is still a fact.
+if [[ -n "${INGRESS_URL:-}" ]]; then
+  INGRESS_URL_WAS_SET=1
+else
+  INGRESS_URL_WAS_SET=0
+fi
 INGRESS_URL="${INGRESS_URL:-http://elastiflix.local/}"
 
 # The catalogue is 6,959 documents (data-loader/movies/movies.json.gz). Anything
@@ -307,7 +319,7 @@ else
   # route to the ingress - a port-forward, a tunnel, a NodePort address. On EKS
   # that is the only way to reach an internal ALB, and skipping in that case
   # would refuse to check something the operator deliberately set up.
-  if [[ -z "${INGRESS_URL:-}" ]] && kubectl config current-context 2>/dev/null | grep -q 'eks'; then
+  if [[ "$INGRESS_URL_WAS_SET" = "0" ]] && kubectl config current-context 2>/dev/null | grep -q 'eks'; then
     record SKIP "elastiflix.local answers on the host" \
       "EKS with an internal-scheme ALB - not reachable from the host; use kubectl port-forward"
   else

@@ -80,6 +80,15 @@ commit it. One operator at a time.
 - [ ] Watch spend in Cost Explorer (data lags — a low number is not proof).
 - [ ] Do not leave the cluster running between sessions or overnight.
 
+**Before `terraform destroy`**
+
+- [ ] `kubectl delete pvc --all -A`, and wait for `kubectl get pv` to be empty.
+      `reclaimPolicy: Delete` is honoured by the EBS CSI controller, which only
+      acts when a claim is deleted. `terraform destroy` never deletes a claim, so
+      it removes the controller first and the policy is never called in. Three
+      volumes leaked exactly this way on 2026-12-14 while the destroy reported
+      all 79 resources gone. See `eks-day.md` §7.1b.
+
 **After**
 
 - [ ] Workloads removed via the reviewed teardown, not by `kubectl delete` alone.

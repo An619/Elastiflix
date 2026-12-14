@@ -106,21 +106,50 @@ it is showing.
 
 ## Re-capture list for the next build
 
-Take these on the day, in this order, and do not reuse the older versions:
+Take these on the day, in this order, and do not reuse the older versions.
+Captured ones are ticked and filed under `screenshots/rebuild/`.
 
-1. `kubectl get nodes -o wide` — expect 3, not the 2 in `eks-nodes-ec2.png`
+1. `kubectl get nodes -o wide` — **2 nodes**, not the 3 this list claimed while
+   the build was running. `terraform/main.tf` sets `desired_size = 2`
+   (min 1, max 3), and that is what the cluster produced.
+   ✅ `rebuild/01-nodes-wide.png`
 2. `kubectl get pods -A -o wide`, plus the phase count
-3. `kubectl get svc -A` — every `EXTERNAL-IP` except the ALB must be `<none>`
-4. `kubectl get ingress -A` — expect `app-ingress-public` with an ADDRESS
-5. `kubectl get deploy,statefulset,rollout -n elastiflix`
-6. `kubectl get pvc -A`, `kubectl get sc`, `kubectl get pv -o wide` — the three
+   ✅ `rebuild/02-pods-all.png`
+3. `kubectl get ns` — **no `elastiflix` namespace at this point.** The pair with
+   the same command after Argo CD syncs is the proof that GitOps created the
+   application namespaces rather than a person.
+   ✅ `rebuild/03-namespaces-before-gitops.png`
+4. `kubectl get nodes -o custom-columns=NAME:.metadata.name,CPU:...` — the
+   capacity proof that the node type was chosen rather than inherited.
+   Expected `1930m` / ~`7.2Gi` per node on `m7i-flex.large`.
+   ✅ `rebuild/04-capacity-and-metrics-api-absent.png`
+5. `kubectl get svc -A` — every `EXTERNAL-IP` except the ALB must be `<none>`
+6. `kubectl get ingress -A` — expect `app-ingress-public` with an ADDRESS
+7. `kubectl get deploy,statefulset,rollout -n elastiflix`
+8. `kubectl get pvc -A`, `kubectl get sc`, `kubectl get pv -o wide` — the three
    that prove the StorageClass fix
-7. Argo CD, six Healthy — this replaces `argocd-six-healthy-synced.png` outright
-8. Grafana cluster dashboard, one panel with a real series
-9. Kibana Discover over `filebeat-*`, non-zero hits
-10. The application UI through the internal tunnel, with a caption saying so
-11. IRSA annotated ServiceAccount, the ALB, and the EBS volume — AWS-only, gone
+9. Argo CD, six Healthy — this replaces `argocd-six-healthy-synced.png` outright
+10. Grafana cluster dashboard, one panel with a real series
+11. Kibana Discover over `filebeat-*`, non-zero hits
+12. The application UI through the internal tunnel, with a caption saying so
+13. IRSA annotated ServiceAccount, the ALB, and the EBS volume — AWS-only, gone
     after teardown
-12. `terraform destroy` output and the post-destroy orphan check
+14. `terraform destroy` output and the post-destroy orphan check
 
-Items 11 and 12 are the ones that cannot be recovered without paying again.
+Items 13 and 14 are the ones that cannot be recovered without paying again.
+
+### Captured, and the finding attached to one of them
+
+`rebuild/04-...` is two screenshots in one: capacity is correct, and
+`kubectl top nodes` fails with `Metrics API not available`.
+
+That second half is a real defect, not a timing artefact. `cluster_addons` in
+`terraform/main.tf` installs only `coredns`, `kube-proxy` and `vpc-cni`.
+`scripts/bootstrap-eks.sh` never mentions metrics-server.
+`kubernetes/application/hpa-pdb.yaml` states that "bootstrap.sh enables it, so a
+cluster built from this repository reports live CPU" — true on Minikube, where
+`minikube addons enable metrics-server` runs, and false on EKS, where nothing
+does. The HPA in the same file therefore reports `<unknown>` and never scales.
+
+Keep the screenshot. It is the evidence for the claim, and the fix plus the
+paired "after" image belongs in the same PR as the runbook correction.

@@ -402,7 +402,24 @@ Lexical will return results. **Semantic, hybrid and rerank may not** — they ne
 the ELSER/E5 inference pipelines deployed and the models loaded. If they return
 errors or empty, say so; do not caption a broken route as working.
 
-### The tooling
+### The tooling — two of these are captured already
+
+**Captured, in `docs/decks/screenshots/`:**
+
+| File | What it shows | Pairing |
+|---|---|---|
+| `gha-main-all-green.png` | run `49206616618`, commit `b802fe4`, all seven job groups green including `sonar-qube` and `docker-push`; `docker-push` runs *after* the gates | same commit as the top Docker Hub tag |
+| `dockerhub-frontend-sha-tags.png` | `an619/elastiflix-frontend`, 40-char SHA tags | top tag `b802fe4f4ad…`, 31.59 MB |
+| `dockerhub-backend-sha-tags.png` | `an619/elastiflix-backend`, 40-char SHA tags | top tag `b802fe4f4ad…`, 68.06 MB |
+
+**Keep the SHAs matching.** Run `49206616618` and the newest image tag are both
+`b802fe4`. The earlier run page (`8bc89fb`) did not match the top tag and was
+replaced for that reason. A reviewer comparing a run page to a tag list will
+notice a mismatch, and it costs nothing to avoid.
+
+Still to capture for the deck, all requiring the cluster:
+
+
 
 | What | Where | Note |
 |---|---|---|

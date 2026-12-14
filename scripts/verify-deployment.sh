@@ -255,6 +255,30 @@ else
                    || record FAIL "search results contain titles" "no title field in response"
 fi
 
+# The three search modes beyond plain `search` need Elasticsearch inference,
+# and this stack deliberately has none of it. From LEARN.md, verified against
+# this cluster:
+#
+#   security_exception: current license is non-compliant for [inference]
+#
+# That is why the catalog is loaded by Logstash and not by data-loader's
+# index-data.py: index-data.py applies config/schema.json, whose plot_elser and
+# plot_e5 are `semantic_text` fields with a `copy_to`, so indexing a single
+# movie triggers inference and the bulk load dies part-way through. Logstash is
+# used precisely to avoid that dependency, and movies-template.json is
+# schema.json minus those fields.
+#
+# So rerank/search answering 500 is the expected state of a correct deployment,
+# and the check records a SKIP. What it must not do is record a SKIP it has not
+# earned: the old branch assumed the reason from the status code alone, which
+# would have hidden a real fault behind the same word. It now asks Elasticsearch
+# what inference services exist, so the SKIP either names the measured reason or
+# becomes a FAIL that says the endpoint IS deployed and the 5xx is a genuine
+# fault.
+es_infer=$(exec_in "$NS_ELK" app=elasticsearch \
+  "wget -qO- http://localhost:9200/_inference/sparse_embedding,rerank 2>/dev/null" 2>/dev/null)
+es_has_infer() { printf '%s' "$es_infer" | grep -q "\"$1\""; }
+
 for mode in search rerank/search semantic/search hybrid/search; do
   code=$(exec_in "$NS_APP" app=backend \
     "wget -qS -O /dev/null --header='Content-Type: application/json' --post-data='{\"state\":{\"searchTerm\":\"batman\",\"current\":1,\"resultsPerPage\":2},\"queryConfig\":{\"result_fields\":{\"title\":{\"raw\":{}}}}}' http://localhost:17700/api/${mode} 2>&1 | head -1" \
@@ -262,8 +286,20 @@ for mode in search rerank/search semantic/search hybrid/search; do
   case "$code" in
     200) record PASS "POST /api/${mode}" "200" ;;
     '')  record SKIP "POST /api/${mode}" "no status line captured" ;;
-    4*)  record SKIP "POST /api/${mode}" "${code} - often a missing inference pipeline, see docs" ;;
-    5*)  record SKIP "POST /api/${mode}" "${code} - requires an ES inference endpoint, not deployed here" ;;
+    4*|5*)
+      case "$mode" in
+        rerank/search)   need="rerank" ;;
+        semantic/search) need="elser" ;;
+        hybrid/search)   need="elser" ;;
+        *)               need="" ;;
+      esac
+      if [[ -z "$need" ]]; then
+        record FAIL "POST /api/${mode}" "HTTP ${code} - plain search needs no inference"
+      elif es_has_infer "$need"; then
+        record FAIL "POST /api/${mode}" "HTTP ${code} and inference service '${need}' IS deployed - a real fault, not a licence limit"
+      else
+        record SKIP "POST /api/${mode}" "HTTP ${code} - inference service '${need}' absent; ES is on a free licence (non-compliant for [inference]), which is why Logstash loads the catalog instead of index-data.py"
+      fi ;;
     *)   record FAIL "POST /api/${mode}" "HTTP ${code}" ;;
   esac
 done
@@ -421,8 +457,50 @@ prom_probe() {
   return 0
 }
 
+# Diagnose the proxy failure once, so both checks below can say which of the
+# three things it is instead of repeating "connection timed out".
+#
+# The path is API-server proxy -> kube-apiserver -> Prometheus pod IP:9090.
+# What the operator can do about it depends entirely on which leg failed:
+#
+#   the Service or its port name is wrong  -> a manifest defect
+#   the endpoint has no addresses          -> Prometheus is not scheduled
+#   Forbidden                              -> caller's RBAC
+#   timeout                                -> the API server cannot reach the pod
+#                                             (VPC CNI network policy is on,
+#                                             enableNetworkPolicy="true" in
+#                                             terraform/main.tf), so read
+#                                             Prometheus from inside the network
+#                                             with port-forward and re-check
+prom_diagnose() { # sets PROM_DIAG
+  local svc ep
+  svc=$(kubectl -n "$NS_MON" get svc monitoring-kube-prometheus-prometheus \
+        -o jsonpath='{.spec.ports[*].name}' 2>/dev/null || true)
+  if [[ -z "$svc" ]]; then
+    PROM_DIAG="service monitoring-kube-prometheus-prometheus not found in ${NS_MON}"
+    return 0
+  fi
+  if [[ "$svc" != *http* ]]; then
+    PROM_DIAG="service has no port named 'http' (ports: ${svc}) - the proxy path names it"
+    return 0
+  fi
+  ep=$(kubectl -n "$NS_MON" get endpoints monitoring-kube-prometheus-prometheus \
+       -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
+  if [[ -z "$ep" ]]; then
+    PROM_DIAG="no ready endpoints for monitoring-kube-prometheus-prometheus - check the pod"
+    return 0
+  fi
+  case "${PROM_LAST_ERROR}" in
+    *Forbidden*)      PROM_DIAG="API server said Forbidden - the caller lacks services/proxy access" ;;
+    *timed\ out*|*timeout*)
+      PROM_DIAG="API server could not reach the pod at ${ep}:9090 (timeout) - reach Prometheus another way: kubectl -n ${NS_MON} port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090, then re-check" ;;
+    *) PROM_DIAG="endpoint ${ep} is present but the proxy call failed: ${PROM_LAST_ERROR}" ;;
+  esac
+}
+PROM_DIAG=""
 if ! prom_probe 'up%7Bjob%3D~%22.*backend.*%22%7D'; then
-  record SKIP "Prometheus scrapes the backend" "Prometheus not reachable via API: ${PROM_LAST_ERROR}"
+  prom_diagnose
+  record SKIP "Prometheus scrapes the backend" "Prometheus not reachable via API: ${PROM_DIAG}"
 elif printf '%s' "$PROM_BODY" | grep -q '"value":\[[^]]*"1"\]'; then
   record PASS "Prometheus scrapes the backend" "up == 1"
 else
@@ -451,8 +529,9 @@ else
   # A verification script that fails on a healthy cluster trains the reader to
   # ignore its summary, which is worse than it being absent.
   if ! prom_probe 'elastiflix_http_responses_total'; then
+    prom_diagnose
     record SKIP "SLO recording rule has data" \
-      "Prometheus not reachable via API: ${PROM_LAST_ERROR}"
+      "Prometheus not reachable via API: ${PROM_DIAG}"
   else
     counter=$PROM_BODY
     # The counter itself. If this is absent the scrape or the exporter is wrong,

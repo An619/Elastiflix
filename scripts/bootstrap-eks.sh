@@ -386,7 +386,15 @@ if [ "${CREATE_ALB_INGRESS:-0}" = "1" ]; then
        kubectl -n kube-system logs -l app.kubernetes.io/name=aws-load-balancer-controller --tail=50
        kubectl -n elastiflix describe ingress app-ingress-public"
   else
-    ok "ALB Ingress: http://$alb_host/"
+    ok "ALB Ingress hostname: $alb_host"
+    # No scheme in that line, and it is not coyness: listen-ports configures
+    # HTTP:80 only, and the cluster has no ACM certificate to point a listener
+    # at, so plain HTTP is the only transport this object offers. Printing a
+    # URL beside the hostname reads as a recommendation rather than a
+    # limitation. The object is internal-scheme and short-lived; anything that
+    # needs TLS terminates at an ALB listener with an ACM cert, which does not
+    # exist here.
+    warn "listener is HTTP:80 only (no ACM certificate) - do not carry credentials over it"
     warn "This ALB is billable and is NOT Terraform's. Delete it before destroy:
        kubectl delete ingress app-ingress-public -n elastiflix"
   fi

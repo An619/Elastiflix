@@ -1,5 +1,36 @@
 # Load the prebuilt Kibana dashboards on every Argo CD sync.
 #
+# 2026-12-14: the dashboards loaded and every panel failed with
+#   "Could not find the data view: elastiflix-logs"
+# while this Job reported Complete 1/1 and the Argo Application reported Healthy.
+# Two separate causes, both in dashboards.ndjson:
+#
+#   1. The file contained 12 lens objects and 3 dashboards and NO index patterns.
+#      Every panel referenced a data view by id, and nothing ever created those
+#      data views. The objects were valid saved objects; they just pointed at
+#      nothing. A dashboard is not a self-contained artefact - it is a set of
+#      references, and a reference to a missing object renders as an error tile,
+#      not as a load failure.
+#
+#   2. The "elastiflix-metrics" data view could never have worked on any cluster.
+#      It pointed at an Elasticsearch index for container metrics, and nothing in
+#      this repository writes container metrics to Elasticsearch - Prometheus
+#      scrapes them into its own TSDB. The three panels that used it (Container
+#      CPU %, Container memory %, Metric documents collected) had no data source
+#      anywhere in the stack. They are removed rather than left to error: a panel
+#      that cannot be populated is worse than an absent one, because it teaches a
+#      reviewer to distrust every other panel on the page.
+#
+# The two index-pattern objects are now the first two lines of the file, because
+# the per-object POST below runs in file order and a lens object written before
+# its data view would reference an id that does not exist yet.
+#
+# Index naming: the logs data view is `elastiflix-logs-*`, a wildcard, not the
+# literal `elastiflix-logs`. The index that filebeat writes is daily -
+# elastiflix-logs-2026.12.14 - so a literal pattern matches no index at all and
+# fails the same silent way under a different error.
+
+#
 # Dashboards are saved objects in Kibana's internal index, not Kubernetes
 # resources, so there is no manifest that can create them: the only route is
 # POSTing the ndjson to Kibana's saved-objects API. This Job does that, using

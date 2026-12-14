@@ -479,8 +479,20 @@ billable from that moment.
 kubectl -n elastiflix get ingress -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}'
 ```
 
-✅ **Expected:** an `*.elb.amazonaws.com` hostname. **Copy it** — you need it for
-the remaining steps.
+✅ **Expected on a public ALB:** an `*.elb.amazonaws.com` hostname. **Copy it** —
+you need it for the remaining steps.
+
+⚠️ **This repository defaults to `scheme: internal`** (`kubernetes/aws/ingress-aws.yaml`),
+and an internal ALB reports a **VPC address** instead — the 2026-12-14 rebuild
+showed `172.20.196.252`. That address is routable only from inside the VPC, so
+§4.2's `curl http://$ALB/` **will not work from a workstation**. Reach the app
+through a port-forward instead:
+
+```bash
+kubectl -n elastiflix port-forward svc/frontend 8080:80
+```
+
+A private address here is the design working, not a failure to provision.
 
 ### 4.2 Reach the app
 
@@ -527,9 +539,28 @@ kubectl -n elastic-stack exec statefulset/elasticsearch -- \
   curl -s localhost:9200/elastiflix-movies/_count
 ```
 
-✅ **Expected:** `"count":6959` or close. The index is `elastiflix-movies` — the
-same name `scripts/verify-deployment.sh` uses. If the count is low, ingestion is
-still running; wait rather than re-index.
+✅ **Expected:** a non-zero count. The index is `elastiflix-movies` — the same
+name `scripts/verify-deployment.sh` uses.
+
+⚠️ **This used to say `"count":6959` or close, and that number is wrong.** The
+2026-12-14 rebuild produced **60,596** documents in that index. Either the
+ingestion Job ran more than once against the same index without clearing it, or
+the dataset is larger than the figure recorded here; the runbook does not
+distinguish, so treat the expected value as "non-zero and stable" rather than a
+literal.
+
+Do not delete the index to make the number match. A count that differs from a
+stale note in a runbook is a documentation problem; an index deleted mid-ingestion
+is a data problem, and re-indexing takes another 20-40 minutes.
+
+```bash
+kubectl -n elastic-stack exec statefulset/elasticsearch -- \
+  curl -s 'localhost:9200/_cat/indices?v' | grep -E 'elastiflix-(movies|logs)'
+```
+
+Expect two lines: `elastiflix-movies` (single index) and `elastiflix-logs-YYYY.MM.DD`
+(daily, one per day the cluster ran). The dashboards read the logs index through
+the `elastiflix-logs-*` wildcard, not the literal name.
 
 ### 4.5 End-to-end verification
 

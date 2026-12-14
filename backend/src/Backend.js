@@ -35,7 +35,22 @@ function redisUrl(readSecretFile) {
   if (!host) return undefined;
   const port = process.env.REDIS_PORT || "6379";
   const pass = secretValue("REDIS_PASSWORD", readSecretFile);
-  return pass ? `redis://:${encodeURIComponent(pass)}@${host}:${port}` : `redis://${host}:${port}`;
+  // No password means no URL. Redis here is configured with `requirepass`
+  // (redis-secret exists and is mounted for exactly that reason), so a host-only
+  // URL is not "unauthenticated Redis" - it is a URL that authenticates with
+  // nothing. The server answers NOAUTH on connect, the connect() rejection is
+  // caught and logged, and startup continues past it; but the client then
+  // retries forever, the liveness probe never gets a listening socket, and
+  // kubelet restart-loops the pod.
+  //
+  // That is what happened on 2026-12-14: backend-secret did not exist, the
+  // mount was `optional: true`, secretValue returned undefined, this branch
+  // produced redis://redis.infra.svc.cluster.local:6379, and both replicas sat
+  // in CrashLoopBackOff with `NOAUTH HELLO must be called with the client
+  // already authenticated`. Returning undefined instead reaches the documented
+  // path below - "redis_disabled; caching disabled" - so the pod serves search
+  // and the missing Secret is a visible log line, not a crash loop.
+  return pass ? `redis://:${encodeURIComponent(pass)}@${host}:${port}` : undefined;
 }
 
 function rabbitmqUrl(readSecretFile) {
@@ -45,9 +60,13 @@ function rabbitmqUrl(readSecretFile) {
   const port = process.env.RABBITMQ_PORT || "5672";
   const user = process.env.RABBITMQ_USER || "user";
   const pass = secretValue("RABBITMQ_PASSWORD", readSecretFile);
+  // Same reasoning as redisUrl: `amqp://user@host` is not an unauthenticated
+  // broker, it is a connection that will fail auth. Broker here requires the
+  // credentials from rabbitmq-secret. Without them, disable events rather than
+  // retry a connection that cannot succeed.
   return pass
     ? `amqp://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`
-    : `amqp://${encodeURIComponent(user)}@${host}:${port}`;
+    : undefined;
 }
 
 // --- REDIS SETUP (optional: skipped when no URL configured) ---

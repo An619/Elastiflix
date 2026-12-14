@@ -1,10 +1,19 @@
 # HorizontalPodAutoscalers and PodDisruptionBudgets for the Elastiflix
 # application namespace.
 #
-# HPA requires metrics-server. bootstrap.sh enables it, so a cluster built from
-# this repository reports live CPU; on a cluster without it the HPA reports
-# <unknown> and leaves the desired replica count untouched. See
-# docs/security/phase-2-kubernetes-hardening.md.
+# HPA requires metrics-server.
+#
+# This used to say "bootstrap.sh enables it, so a cluster built from this
+# repository reports live CPU". That was true on Minikube, where bootstrap.sh ran
+# `minikube addons enable metrics-server`, and false on EKS, where nothing
+# installed it: cluster_addons carries coredns, kube-proxy and vpc-cni only. The
+# result was silent - `kubectl top` failed and the HPA below reported
+# TARGETS <unknown>/80% on a cluster whose rebuild was otherwise Healthy. There
+# is no error event for a missing metrics API, only an autoscaler that never
+# scales.
+#
+# scripts/bootstrap-eks.sh now installs metrics-server and waits for it, so both
+# paths are true. See docs/security/phase-2-kubernetes-hardening.md.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

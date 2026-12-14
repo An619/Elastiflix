@@ -49,6 +49,21 @@ die()  { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 say "Checking environment"
 
+# metrics-server is installed by bootstrap, not by Terraform.
+#
+# cluster_addons installs coredns, kube-proxy and vpc-cni only. On Minikube,
+# bootstrap.sh ran `minikube addons enable metrics-server`, so every HPA there
+# reported live CPU. On EKS nothing installed it, and the consequence was silent:
+# the API server simply has no metrics endpoint, so `kubectl top` fails and the
+# HorizontalPodAutoscaler in kubernetes/application/hpa-pdb.yaml reports
+# TARGETS <unknown>/80% and never scales. No error, no warning, no failing pod.
+#
+# kubernetes/application/hpa-pdb.yaml has always claimed "bootstrap.sh enables it,
+# so a cluster built from this repository reports live CPU", which was true of
+# one bootstrap and not the other. This is the other.
+METRICS_SERVER_VERSION="v0.9.1"
+METRICS_SERVER_URL="https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml"
+
 : "${AWS_REGION:?AWS_REGION is not set. Run: export AWS_REGION=us-east-2}"
 : "${EKS_CLUSTER_NAME:?EKS_CLUSTER_NAME is not set. Run: export EKS_CLUSTER_NAME=\$(terraform -chdir=terraform output -raw eks_cluster_name)}"
 : "${AWS_ACCOUNT_ID:=$(aws sts get-caller-identity --query Account --output text)}"
@@ -331,21 +346,86 @@ kubectl apply -f kubernetes/aws/eso.yaml >/dev/null
 # locally; on EKS they can only come from ESO. Nothing applied eso.yaml before,
 # so the mounts had no object to bind to and both pods sat in
 # ContainerCreating while every Argo Application reported Synced.
-say "Waiting for redis-secret and rabbitmq-secret (up to 5 minutes)"
-for secret in redis-secret rabbitmq-secret; do
+# namespace:name, because they are not all in one namespace. redis-secret and
+# rabbitmq-secret are in `infra` for the database pods; backend-secret is in
+# `elastiflix` because that is where the backend's volume mounts it, and ESO
+# writes a Secret into the namespace of its ExternalSecret.
+#
+# backend-secret was the missing one until 2026-12-14. Because the deployment
+# mounts it with `optional: true`, its absence never blocked scheduling - the pod
+# started, found no password file, built a credential-less redis URL, and
+# crash-looped on NOAUTH while every Application reported Synced. Waiting for it
+# here turns that into an immediate, named failure.
+say "Waiting for redis-secret, rabbitmq-secret and backend-secret (up to 5 minutes)"
+for pair in infra:redis-secret infra:rabbitmq-secret elastiflix:backend-secret; do
+  ns=${pair%%:*}
+  secret=${pair##*:}
   for attempt in $(seq 1 30); do
-    if kubectl -n infra get secret "$secret" >/dev/null 2>&1; then
-      ok "$secret"
+    if kubectl -n "$ns" get secret "$secret" >/dev/null 2>&1; then
+      ok "$secret ($ns)"
       break
     fi
     if [ "$attempt" -eq 30 ]; then
-      die "secret $secret did not appear. Check:
+      die "secret $secret did not appear in $ns. Check:
        kubectl -n external-secrets get pods
-       kubectl -n infra describe externalsecret $secret"
+       kubectl -n $ns describe externalsecret $secret"
     fi
     sleep 10
   done
 done
+
+# ---------------------------------------------------------------------------
+# Alertmanager needs two Secrets that the chart deliberately does not create
+# ---------------------------------------------------------------------------
+# kubernetes/argocd-monitoring.yaml sets `useExistingSecret: true` with
+# `configSecret: alertmanager-config`, and mounts `alertmanager-smtp` as a volume.
+# The chart therefore creates neither. Nothing ran scripts/alertmanager-smtp.sh
+# on a fresh EKS build, so Alertmanager always failed with:
+#
+#   Warning FailedMount  MountVolume.SetUp failed for volume
+#   "secret-alertmanager-smtp": secret "alertmanager-smtp" not found
+#
+# and the `monitoring` Application reported Degraded while every other one was
+# Healthy. This applies the Secrets before the Application that consumes them.
+#
+# Personal SMTP details stay out of the repository: they arrive through the
+# environment, and when none is given this points at the in-cluster Mailpit
+# inbox, which accepts unauthenticated mail on 1025 and needs no account. View it
+# with: kubectl -n monitoring port-forward svc/mailpit 8025:8025
+#
+# Mailpit is the default because the alternative - a fresh build where alerts are
+# silently dropped - is worse than alerts landing in a mailbox inside the cluster.
+if [ -z "${ALERTMANAGER_SMTP_HOST:-}" ]; then
+  say "No ALERTMANAGER_SMTP_HOST set - pointing Alertmanager at the in-cluster Mailpit inbox"
+  export ALERTMANAGER_SMTP_HOST="mailpit.monitoring.svc.cluster.local:1025"
+  export ALERTMANAGER_SMTP_FROM="alertmanager@elastiflix.local"
+  export ALERTMANAGER_SMTP_TO="sre@elastiflix.local"
+  export ALERTMANAGER_SMTP_REQUIRE_TLS=false
+else
+  say "Creating Alertmanager Secrets for the relay in ALERTMANAGER_SMTP_HOST"
+fi
+./scripts/alertmanager-smtp.sh >/dev/null
+ok "alertmanager-config, alertmanager-smtp"
+
+say "Installing metrics-server $METRICS_SERVER_VERSION"
+# Pinned to a release URL, not `releases/latest`: the same script installed
+# different software on different days before the chart versions above were
+# pinned, and this manifest is no different.
+if kubectl -n kube-system get deployment metrics-server >/dev/null 2>&1; then
+  ok "metrics-server already present"
+else
+  kubectl apply -f "$METRICS_SERVER_URL" >/dev/null
+  # The APIService is registered immediately but stays unavailable until the pod
+  # is Ready, and `kubectl top` fails with the same message either way. Wait for
+  # the Deployment rather than reporting success on the apply.
+  if kubectl -n kube-system rollout status deployment metrics-server --timeout=180s >/dev/null 2>&1; then
+    ok "metrics-server"
+  else
+    die "metrics-server did not become ready. Check:
+       kubectl -n kube-system get pods -l k8s-app=metrics-server
+       kubectl -n kube-system logs -l k8s-app=metrics-server --tail=30"
+  fi
+fi
 
 say "Applying the remaining Applications"
 for app in \

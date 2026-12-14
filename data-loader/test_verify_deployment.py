@@ -124,12 +124,22 @@ if [[ "$args" == *"get --raw"*"up%7Bjob"* ]]; then
   else echo '{"data":{"result":[{"value":[1,"1"]}]}}'; fi
   exit 0
 fi
+# The counter. It exists whenever the scrape works, independently of whether the
+# recording rule has anything to say about it - that is the distinction the check
+# now draws, so the stub has to be able to draw it too.
+if [[ "$args" == *"get --raw"*"elastiflix_http_responses_total"* ]]; then
+  if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
+  elif [ "$mode" = "no-counter" ]; then echo '{"data":{"result":[]}}'
+  else echo '{"data":{"result":[{"metric":{"__name__":"elastiflix_http_responses_total"},"value":[1,"3"]}]}}'; fi
+  exit 0
+fi
 if [[ "$args" == *"get --raw"*"elastiflix%3Arequests"* ]]; then
   # Three shapes, because the check distinguishes them:
   #   broken    - no series at all: the recording rule produces nothing (FAIL)
   #   idle      - series present with value 0: no traffic in the window (SKIP)
   #   otherwise - traffic in the window (PASS)
   if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
+  elif [ "${FAKE_SLO:-}" = "null" ]; then echo '{"data":{"result":[]}}'
   elif [ "${FAKE_SLO:-}" = "idle" ]; then
     echo '{"data":{"result":[{"metric":{"__name__":"elastiflix:requests:rate5m"},"value":[1,"0"]}]}}'
   else echo '{"data":{"result":[{"metric":{"__name__":"elastiflix:requests:rate5m"},"value":[1,"0.42"]}]}}'; fi
@@ -427,15 +437,44 @@ class VerifyDeploymentTests(unittest.TestCase):
         self.assertIn("no traffic in the last 5m", result.stdout)
         self.assertNotIn("FAIL", result.stdout)
 
-    def test_absent_slo_series_is_still_a_failure(self):
+    def test_absent_counter_is_a_failure(self):
         """The guard this change must not weaken.
 
-        No series means the recording rule is not producing, which is a real
-        fault - unlike a series that exists and reads zero.
+        The distinction the check now draws is between the COUNTER and the RULE,
+        not between the rule and nothing. If elastiflix_http_responses_total is
+        absent the exporter or the scrape is broken, the rule has nothing to
+        aggregate, and that is a real fault worth failing on.
         """
-        result = self.run_script("broken")
+        env = dict(self.env, FAKE_MODE="no-counter")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("series absent", result.stdout)
+        self.assertIn("absent", result.stdout)
+
+    def test_null_rule_with_a_live_counter_is_a_skip(self):
+        """The 2026-12-14 case, which used to be reported as a failure.
+
+        elastiflix:requests:rate5m is
+        `sum(rate(elastiflix_http_responses_total{route!="/healthz"}[5m]))`
+        with no `or vector(0)`, so the series vanishes when the 5m window holds
+        no samples rather than reading 0. On an idle but correct cluster that
+        happened every time.
+
+        The counter existing proves the scrape works, so a null rule here is
+        "no traffic", not "no metric". It must skip, and it must not fail - on
+        2026-12-14 the rules page showed all 12 rules OK, evaluated 2.4s
+        earlier, while this script printed "the rule is not producing".
+        """
+        env = dict(self.env, FAKE_MODE="healthy", FAKE_SLO="null")
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], capture_output=True, text=True,
+            env=env, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no traffic in the 5m window", result.stdout)
+        self.assertNotIn("the rule is not producing", result.stdout)
 
     # --- section 6 must make a request, not read a field ---------------------
     #

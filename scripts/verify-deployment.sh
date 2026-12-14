@@ -303,7 +303,11 @@ else
   # cluster print "Deployment is NOT fully working" and name a Windows service as
   # the remedy. A check that cannot pass on the platform it is running on should
   # say so and skip; a permanent false failure is how a gate stops being read.
-  if kubectl config current-context 2>/dev/null | grep -q 'eks'; then
+  # An explicitly chosen http(s) URL means the operator has already picked a
+  # route to the ingress - a port-forward, a tunnel, a NodePort address. On EKS
+  # that is the only way to reach an internal ALB, and skipping in that case
+  # would refuse to check something the operator deliberately set up.
+  if [[ -z "${INGRESS_URL:-}" ]] && kubectl config current-context 2>/dev/null | grep -q 'eks'; then
     record SKIP "elastiflix.local answers on the host" \
       "EKS with an internal-scheme ALB - not reachable from the host; use kubectl port-forward"
   else

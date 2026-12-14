@@ -56,3 +56,40 @@ spec:
       remoteRef:
         key: elastiflix/rabbitmq
         property: rabbitmq-password
+---
+# The backend mounts `backend-secret` at /run/secrets/elastiflix and reads
+# redis-password and rabbitmq-password from it (backend/src/secretValue.js).
+#
+# Nothing created that Secret before 2026-12-14. redis-secret and rabbitmq-secret
+# both live in `infra`, for the database pods; the backend's own Secret was named
+# in kubernetes/application/backend/deployment.yaml and kubernetes/application/
+# configmap.yaml and produced by nothing. Because the deployment mounts it with
+# `optional: true`, the pod did not fail to schedule - it started, found no
+# password file, and built `redis://redis.infra.svc.cluster.local:6379` with no
+# credentials. Redis answered NOAUTH, and both replicas sat in CrashLoopBackOff
+# while every Argo Application reported Synced.
+#
+# Namespace matters: the mount is in `elastiflix`, ESO writes into the namespace
+# of the ExternalSecret, so this cannot be another `infra` object.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: backend-secret
+  namespace: elastiflix
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: ClusterSecretStore
+  target:
+    name: backend-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: redis-password
+      remoteRef:
+        key: elastiflix/redis
+        property: redis-password
+    - secretKey: rabbitmq-password
+      remoteRef:
+        key: elastiflix/rabbitmq
+        property: rabbitmq-password

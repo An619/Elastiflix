@@ -322,6 +322,42 @@ kubectl get nodes
 ❌ Nothing else in this runbook works until this does. If the endpoint is
 private, this command only works from the bastion.
 
+❌ **`error: You must be logged in to the server (the server has asked for the
+client to provide credentials)`** — this is a 401 from the API server, so it is
+**not** an endpoint or CIDR problem. A blocked CIDR gives a timeout; this gives an
+authentication challenge, which means TLS connected and your address was allowed
+through.
+
+Terraform creates no EKS access entry for your principal, so cluster access comes
+from the creator entry that EKS writes at build time. It usually works
+immediately; when it does not, the fix is explicit:
+
+```bash
+CALLER=$(aws sts get-caller-identity --query Arn --output text)
+case "$CALLER" in
+  arn:aws:sts::*)
+    ACCT=$(echo "$CALLER" | cut -d: -f5)
+    ROLE=$(echo "$CALLER" | cut -d: -f6 | cut -d/ -f2)
+    PRINCIPAL="arn:aws:iam::${ACCT}:role/${ROLE}" ;;
+  *)
+    PRINCIPAL="$CALLER" ;;
+esac
+echo "principal: $PRINCIPAL"
+
+aws eks create-access-entry --region "$AWS_REGION" --cluster-name "$EKS_CLUSTER_NAME" \
+  --principal-arn "$PRINCIPAL" --type STANDARD
+aws eks associate-access-policy --region "$AWS_REGION" --cluster-name "$EKS_CLUSTER_NAME" \
+  --principal-arn "$PRINCIPAL" \
+  --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy \
+  --access-scope type=cluster
+```
+
+The `case` block is the part that matters. `get-caller-identity` returns
+`arn:aws:sts::<acct>:assumed-role/<role>/<session>` when you are assuming a role,
+but `create-access-entry` wants `arn:aws:iam::<acct>:role/<role>`. Passing the STS
+form creates an entry for a principal that never authenticates, and the error does
+not change - so the failure looks like it was not fixed.
+
 ### 1.4 Capacity sanity check — 30 seconds, saves an hour
 
 ```bash
@@ -441,15 +477,59 @@ Scaling is `aws eks update-nodegroup-config --cluster-name "$EKS_CLUSTER_NAME"
 
 ### 3.3 Secrets synced
 
+**Three Secrets in two namespaces.** `redis-secret` and `rabbitmq-secret` are in
+`infra` for the database pods; `backend-secret` is in `elastiflix`, because that
+is where the backend mounts it and ESO writes into the namespace of its
+ExternalSecret.
+
 ```bash
 kubectl -n infra get secrets | grep -E "redis|rabbitmq"
+kubectl -n elastiflix get externalsecret          # backend-secret, SecretSynced
+kubectl -n monitoring get secret alertmanager-smtp
 ```
 
-✅ **Expected:** `redis-secret` and `rabbitmq-secret`, type `Opaque`.
+✅ **Expected:** both `infra` Secrets `Opaque`; `backend-secret` `SecretSynced`
+with `READY True`; `alertmanager-smtp` present.
+
+❌ **`backend-secret` missing:** the backend still starts, because the deployment
+mounts it `optional: true`. It then finds no password file, builds a
+credential-less Redis URL, and **crash-loops on NOAUTH** while every Application
+reports `Synced`:
+
+```
+{"level":"error","event":"redis_error","error":"NOAUTH HELLO must be called with
+ the client already authenticated"}
+```
+
+`scripts/bootstrap-eks.sh` now waits for this Secret by name and namespace, so a
+fresh build fails loudly here instead of looping later.
 
 ❌ **Missing:** ESO could not read Secrets Manager.
 `kubectl -n external-secrets logs deploy/external-secrets | grep -i error`. If it
 says `AccessDenied`, the IRSA annotation in §2.1 is the cause.
+
+### 3.3b Alertmanager
+
+The chart sets `useExistingSecret: true` and mounts `alertmanager-smtp`, so it
+creates neither Secret. `scripts/bootstrap-eks.sh` runs
+`scripts/alertmanager-smtp.sh` for you. Confirm it took:
+
+```bash
+kubectl -n monitoring get pods -l app.kubernetes.io/name=alertmanager
+```
+
+✅ **Expected:** `2/2 Running`.
+
+❌ **`0/2 Init:0/1`, `monitoring` Degraded while the other five are Healthy:**
+
+```
+Warning  FailedMount  MountVolume.SetUp failed for volume
+"secret-alertmanager-smtp": secret "alertmanager-smtp" not found
+```
+
+The Application still reports `Synced` — the manifests applied correctly; the
+Secret they reference did not exist. Run `./scripts/alertmanager-smtp.sh` (the
+script's header has the environment variables) and restart the StatefulSet.
 
 ### 3.4 Catalogue ingestion (background, do not block on it)
 
@@ -658,6 +738,10 @@ complete diagnosis in one line.
 | `Synced/Degraded` ×3 | No StorageClass → PVCs unbound → ES/Redis/RabbitMQ Pending → backend CrashLoop | `describe pvc` → `FailedBinding`, x162 |
 | `Missing` + `Sync failed` | `skipCrds: true` meant the `monitoring.coreos.com` CRDs never existed | `kubectl get crd \| grep -c monitoring.coreos.com` → 0 |
 | `Healthy` + `Sync failed` | Chart's `alertmanager-config` Secret absent (`useExistingSecret: true`) | `describe pod` → `Init:0/1` |
+| `monitoring` Degraded, `0/2 Init:0/1` | `alertmanager-smtp` Secret absent — the chart creates neither Secret, and nothing ran `scripts/alertmanager-smtp.sh` | §3.3b |
+| backend `CrashLoopBackOff` logging `NOAUTH HELLO ...` | `backend-secret` absent → no password file → credential-less Redis URL | §3.3 |
+| `kubectl top` → `Metrics API not available`, HPA `<unknown>` | metrics-server not installed; it is in no `cluster_addons` block | rerun `bootstrap-eks.sh`, which now installs it |
+| `kubectl` → `asked for the client to provide credentials` | 401 from the API server, not a CIDR problem — no access entry for your principal | §1.3 |
 | `OutOfSync` | Correctly refusing to sync before the CRDs existed | n/a — resolved |
 
 **None of the four was an Argo CD fault.** In every case Argo reported accurately

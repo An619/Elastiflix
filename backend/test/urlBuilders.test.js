@@ -21,9 +21,28 @@ describe("redisUrl", () => {
     process.env.REDIS_HOST = "other";
     assert.equal(redisUrl(), "redis://example:6379");
   });
-  it("builds host-only URL without password", () => {
+  // Regression test for the 2026-12-14 rebuild.
+  //
+  // This used to assert `redis://redis.infra:6379` - a URL that authenticates
+  // with no credentials against a server that requires them. The test encoded
+  // the bug: it named the behaviour "builds host-only URL without password"
+  // and passed, while the backend it described crash-looped against a real
+  // Redis with NOAUTH. Returning undefined is the behaviour the module's
+  // header claims ("optional: skipped when no URL configured").
+  it("returns undefined when a host is set but no password is available", () => {
     process.env.REDIS_HOST = "redis.infra";
-    assert.equal(redisUrl(), "redis://redis.infra:6379");
+    assert.equal(redisUrl(), undefined);
+  });
+
+  it("returns undefined when the mounted Secret file is missing", () => {
+    process.env.REDIS_HOST = "redis.infra";
+    process.env.REDIS_PASSWORD_FILE = "/run/secrets/elastiflix/redis-password";
+    const readSecretFile = () => {
+      const error = new Error("ENOENT");
+      error.code = "ENOENT";
+      throw error;
+    };
+    assert.equal(redisUrl(readSecretFile), undefined);
   });
   it("builds authenticated URL and percent-encodes the password", () => {
     process.env.REDIS_HOST = "redis.infra";
@@ -47,9 +66,22 @@ describe("rabbitmqUrl", () => {
     process.env.RABBITMQ_URL = "amqp://example:5672";
     assert.equal(rabbitmqUrl(), "amqp://example:5672");
   });
-  it("builds user-only URL without password", () => {
+  // Same regression as redisUrl above. `amqp://user@host` is not an
+  // unauthenticated broker - it is a connection that fails authentication.
+  it("returns undefined when a host is set but no password is available", () => {
     process.env.RABBITMQ_HOST = "rabbitmq.infra";
-    assert.equal(rabbitmqUrl(), "amqp://user@rabbitmq.infra:5672");
+    assert.equal(rabbitmqUrl(), undefined);
+  });
+
+  it("returns undefined when the mounted Secret file is missing", () => {
+    process.env.RABBITMQ_HOST = "rabbitmq.infra";
+    process.env.RABBITMQ_PASSWORD_FILE = "/run/secrets/elastiflix/rabbitmq-password";
+    const readSecretFile = () => {
+      const error = new Error("ENOENT");
+      error.code = "ENOENT";
+      throw error;
+    };
+    assert.equal(rabbitmqUrl(readSecretFile), undefined);
   });
   it("builds authenticated URL and percent-encodes credentials", () => {
     process.env.RABBITMQ_HOST = "rabbitmq.infra";

@@ -67,6 +67,36 @@ for tool in kubectl helm aws; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not on PATH"
 done
 
+# Helm 3 is required, not merely preferred.
+#
+# Every chart below is pinned to a version range written for Helm 3 (see the
+# ARGOCD_CHART_VERSION block). Helm 4's `--wait` also waits on custom resources,
+# not just on pods, so a chart that is settling normally can exceed its 10m
+# timeout. Under `set -e` that kills the script at whichever install happens to
+# be running, with no message naming the chart, half the platform installed and
+# the cluster already billing.
+#
+# The failure this prevents was hit for real: Helm 4.1.4 on the workstation, six
+# `helm upgrade --install ... --wait --timeout 10m` calls, and no guard here to
+# say why the third one stopped. Checking at the one place that can stop it costs
+# nothing; checking only in check-eks-prereqs.sh means the script runs whether or
+# not anyone read the warning.
+HELM_VERSION_RAW=$(helm version --short 2>/dev/null || true)
+case "$HELM_VERSION_RAW" in
+  v3.*) ok "helm $HELM_VERSION_RAW" ;;
+  v4.*|v5.*|v6.*|v7.*|v8.*|v9.*)
+    die "helm is $HELM_VERSION_RAW, but the pinned charts are written for Helm 3.
+       Helm 4's --wait also waits on custom resources, so a chart install may
+       hit its 10m timeout - and under 'set -e' that aborts this script at
+       whichever chart was installing, with no indication of which one.
+       Use Helm 3 for this run. In Git Bash:
+         export PATH=\"\$HOME/bin:\$PATH\"
+         helm version        # must print v3.x
+       Your 'helm' currently resolves to: $(command -v helm)" ;;
+  "") die "could not read 'helm version'. Helm is on PATH but is not runnable." ;;
+  *) die "unexpected helm version '$HELM_VERSION_RAW'. This script expects Helm 3." ;;
+esac
+
 CURRENT_CONTEXT=$(kubectl config current-context)
 case "$CURRENT_CONTEXT" in
   *"$EKS_CLUSTER_NAME"*) ok "kubeconfig context: $CURRENT_CONTEXT" ;;

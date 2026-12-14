@@ -104,7 +104,16 @@ if [[ "$args" == *"localhost:17700/api/search"* ]]; then
 fi
 if [[ "$args" == *"localhost:17700/api/"* ]]; then
   [ "$mode" = "broken" ] && { echo "  HTTP/1.1 500 Oops"; exit 0; }
-  echo "  HTTP/1.1 200 OK"; exit 0
+  # FAKE_SEARCH_CODE lets a test make one mode answer 500 while the rest are
+  # healthy - the case the old branch waved through as a SKIP.
+  echo "  HTTP/1.1 ${FAKE_SEARCH_CODE:-200} OK"; exit 0
+fi
+# What Elasticsearch says it has deployed. Empty by default: the cluster this
+# suite describes has no inference endpoint, which is why rerank and hybrid
+# answer 500.
+if [[ "$args" == *"_inference/sparse_embedding,rerank"* ]]; then
+  for id in ${FAKE_INFER:-}; do echo "\"$id\""; done
+  exit 0
 fi
 [[ "$args" == *"localhost:17700/metrics"* ]] && { echo "# HELP elastiflix_http_responses_total"; exit 0; }
 
@@ -123,7 +132,22 @@ if [[ "$args" == *"get svc ingress-nginx-controller"* ]]; then
   echo "${FAKE_INGRESS_SVC_TYPE:-LoadBalancer}"; exit 0
 fi
 
+# The Prometheus diagnosis asks two questions before trusting a timeout:
+# does the Service expose a port named http, and does it have endpoints?
+if [[ "$args" == *"get svc monitoring-kube-prometheus-prometheus"* ]]; then
+  echo "${FAKE_PROM_PORTS-http}"; exit 0
+fi
+if [[ "$args" == *"get endpoints monitoring-kube-prometheus-prometheus"* ]]; then
+  # ${VAR-default}, not ${VAR:-default}: an EMPTY endpoint list is the
+# case under test and must not fall back to the working default.
+  echo "${FAKE_PROM_ENDPOINTS-10.0.2.166}"; exit 0
+fi
+
 if [[ "$args" == *"get --raw"*"up%7Bjob"* ]]; then
+  if [ "${FAKE_PROM:-ok}" = "timeout" ]; then
+    echo 'Error from server (ServiceUnavailable): error trying to reach service: dial tcp 10.0.2.166:9090: connection timed out' >&2
+    exit 1
+  fi
   if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
   else echo '{"data":{"result":[{"value":[1,"1"]}]}}'; fi
   exit 0
@@ -132,6 +156,10 @@ fi
 # recording rule has anything to say about it - that is the distinction the check
 # now draws, so the stub has to be able to draw it too.
 if [[ "$args" == *"get --raw"*"elastiflix_http_responses_total"* ]]; then
+  if [ "${FAKE_PROM:-ok}" = "timeout" ]; then
+    echo 'Error from server (ServiceUnavailable): error trying to reach service: dial tcp 10.0.2.166:9090: connection timed out' >&2
+    exit 1
+  fi
   if [ "$mode" = "broken" ]; then echo '{"data":{"result":[]}}'
   elif [ "$mode" = "no-counter" ]; then echo '{"data":{"result":[]}}'
   else echo '{"data":{"result":[{"metric":{"__name__":"elastiflix_http_responses_total"},"value":[1,"3"]}]}}'; fi
@@ -578,6 +606,77 @@ class VerifyDeploymentTests(unittest.TestCase):
         statuses = [c["status"] for c in payload["checks"]]
         self.assertEqual(statuses.count("PASS"), payload["passed"])
         self.assertEqual(statuses.count("SKIP"), payload["skipped"])
+
+    # --- Prometheus: say WHY it is unreachable, not that it is --------------
+    #
+    # "Prometheus not reachable via API: ...connection timed out" is a fact with
+    # no remedy attached. The proxy path is API server -> pod IP:9090, and only
+    # one of the four reasons it can fail is the operator's to fix by running
+    # something. These tests pin the diagnosis, including the two manifest
+    # defects that a timeout would otherwise disguise.
+
+    def _prom_evidence(self, extra_env):
+        env = dict(self.env, FAKE_MODE="healthy", **extra_env)
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        for check in payload["checks"]:
+            if "Prometheus scrapes the backend" in check["name"]:
+                return check
+        return None
+
+    def test_unreachable_prometheus_names_the_port_forward(self):
+        check = self._prom_evidence({"FAKE_PROM": "timeout"})
+        self.assertEqual(check["status"], "SKIP", check)
+        self.assertIn("port-forward", check["evidence"])
+
+    def test_missing_http_port_is_named_rather_than_blamed_on_the_network(self):
+        """The proxy path spells the port name http; a renamed port is a manifest bug."""
+        check = self._prom_evidence({"FAKE_PROM": "timeout", "FAKE_PROM_PORTS": "web"})
+        self.assertIn("no port named 'http'", check["evidence"])
+
+    def test_no_endpoints_is_a_scheduling_problem_not_a_timeout(self):
+        check = self._prom_evidence({"FAKE_PROM": "timeout", "FAKE_PROM_ENDPOINTS": ""})
+        self.assertIn("no ready endpoints", check["evidence"])
+
+    # --- a 500 is a defect, not a shrug ------------------------------------
+    #
+    # The branch used to record every 5xx as SKIP with "requires an ES inference
+    # endpoint, not deployed here" - a conclusion it never checked. It now asks
+    # Elasticsearch, so a transient 500 on a cluster that HAS the endpoint is
+    # reported as the failure it is.
+
+    def _mode_check(self, mode_name, extra_env):
+        env = dict(self.env, FAKE_MODE="healthy", **extra_env)
+        result = subprocess.run(["bash", str(SCRIPT), "--json"], capture_output=True,
+                                text=True, env=env, timeout=120)
+        payload = json.loads(result.stdout)
+        for check in payload["checks"]:
+            if check["name"] == f"POST /api/{mode_name}":
+                return check
+        return None
+
+    def test_500_without_the_inference_service_skips_and_names_the_licence(self):
+        """rerank/hybrid need inference; ES is on a free licence that lacks it.
+
+        The SKIP is earned: the check asked Elasticsearch what services exist
+        before concluding anything, so the reason in the line is measured.
+        """
+        check = self._mode_check("rerank/search", {"FAKE_SEARCH_CODE": "500"})
+        self.assertEqual(check["status"], "SKIP", check)
+        self.assertIn("rerank", check["evidence"])
+        self.assertIn("licence", check["evidence"])
+
+    def test_500_on_a_cluster_that_has_the_service_is_a_real_failure(self):
+        """Otherwise the SKIP could hide a fault on a deployment that has inference."""
+        check = self._mode_check("rerank/search",
+                                 {"FAKE_SEARCH_CODE": "500", "FAKE_INFER": "rerank"})
+        self.assertEqual(check["status"], "FAIL", check)
+        self.assertIn("real fault", check["evidence"])
+
+    def test_a_working_semantic_endpoint_still_passes(self):
+        check = self._mode_check("semantic/search", {"FAKE_SEARCH_CODE": "200"})
+        self.assertEqual(check["status"], "PASS", check)
 
     # --- the EKS ingress skip must be REACHABLE ----------------------------
     #

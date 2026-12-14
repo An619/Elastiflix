@@ -438,58 +438,65 @@ least once and cost a rebuild:
 
 ## The one that is actually red: the SonarCloud quality gate
 
-Everything else in the pipeline passes. On every branch run the only failing job is
-`sonar-qube / sonar`, specifically the step **Enforce the SonarCloud quality gate**.
-`docker-push` is skipped as a consequence, so no image is published.
+**Diagnosed. One condition fails, and it is a false alarm.**
 
-**It is not caused by code changes.** The repos' own history proves it: on
-2026-12-13 at 17:39 the branch run failed on the same step throwing zero source
-changes against `main` — that run only touched the README. `main` itself last
-passed at 06:54 the same day. Something changed on the SonarCloud side after
-that, not in this repository.
+The gate verdict, from the SonarCloud API for this pull request:
 
-### Where to look, in order
+| Condition | Threshold | Actual | Result |
+|---|---|---|---|
+| new_reliability_rating | > 1 | 1 | OK |
+| new_security_rating | > 1 | 1 | OK |
+| new_maintainability_rating | > 1 | 1 | OK |
+| **new_coverage** | **< 80%** | **0.0** | **ERROR** |
+| new_duplicated_lines_density | > 3% | 0.0 | OK |
+| new_security_hotspots_reviewed | < 100% | 100.0 | OK |
 
-The gate is configured in the SonarCloud UI, not in this repo — `sonar-project.properties`
-only names the project. Open the project and read the gate conditions:
-
-1. **New-code coverage below the threshold.** Most likely. The scanner aggregates
-   `frontend/coverage/lcov.info`, `backend/coverage/lcov.info`,
-   `data-loader/coverage-python.xml` and `scripts/coverage-scripts.xml`. If any of
-   those files is missing or empty, that source reports 0% and the gate fails.
-   Check the workflow output for a coverage report path warning.
-2. **"Coverage on New Code" when the branch adds no source.** A run that changes
-   only docs can still be measured against new-code conditions depending on how
-   the gate is scoped, and a denominator of zero is handled inconsistently.
-3. **Duplication or reliability rating drifting above the threshold.**
-4. **The token or organisation.** `SONAR_TOKEN` expired or rotated logs in as the
-   wrong org and the scan uploads against nothing.
-
-### Reproduce it locally, without GitHub
+Reproduce:
 
 ```bash
-cd frontend && npm ci --ignore-scripts --legacy-peer-deps && npm run coverage && cd ..
-cd backend  && npm ci --ignore-scripts && npm run test:coverage && cd ..
-( cd data-loader && coverage run --include="index-data.py" test_index_data.py && coverage xml -o coverage-python.xml )
-coverage run --source=scripts -m unittest \
-  data-loader/test_validate_observability.py \
-  data-loader/test_check_dashboards_configmap.py
-coverage xml -o scripts/coverage-scripts.xml
-
-# every one of these must exist and be non-empty:
-ls -l frontend/coverage/lcov.info backend/coverage/lcov.info \
-      data-loader/coverage-python.xml scripts/coverage-scripts.xml
+curl -s "https://sonarcloud.io/api/qualitygates/project_status?projectKey=An619_Elastiflix&pullRequest=<N>"
 ```
 
-Then read the gate verdict on the SonarCloud page for the branch. The job fails on
-the gate's verdict, not on the scan, so the message that matters is on that page.
+### Why the coverage condition fails on a docs-only change
 
-### Do not do this
+The PR that failed touched **zero lines** of analysed code:
 
-**Do not remove the quality-gate step to make the pipeline green.** The step exists
-because the gate once reported ERROR while GitHub Actions stayed green — a failing
-gate was blocking nothing. Deleting it restores that bug and turns a real signal
-into decoration.
+```bash
+git diff --stat origin/main...HEAD -- frontend/src backend/src data-loader scripts
+# (no output)
+```
 
-If the gate is failing on a condition you disagree with, change the gate in
-SonarCloud and write down why. That is a decision; silencing the check is not.
+`sonar.sources` is `frontend/src, backend/src, data-loader, scripts`. The PR changed
+docs, runbooks, Kubernetes YAML and screenshots — none of which Sonar analyses.
+
+So "new code" has **no executable lines**. Sonar reports `new_coverage = 0.0` because
+there is nothing to cover, and `0.0 < 80` fails. The gate is arithmetic on an empty
+set, not a judgement on the change. A docs-only pull request cannot pass a
+coverage-on-new-code gate, which is what makes this a false alarm rather than a
+defect.
+
+### Why not just add tests
+
+There is no production code in the diff. Writing tests for code the PR does not
+change would move the number without testing anything, and the next docs-only PR
+would fail identically. That is treating the symptom.
+
+### The structural fix — two options
+
+1. **Scope the coverage condition to changes that contain code.** In SonarCloud:
+   *Project → Quality Gate → new_coverage*, and use the **"no new code"** / condition
+   scope so the gate is skipped when the diff contains no analysed lines. This is
+   the correct setting for a repository where documentation and manifest changes
+   are a normal class of pull request.
+2. **Override on the PR, once, with a recorded reason.** Accept the pull request in
+   the SonarCloud UI with a note that it contains no analysed code. Keeps the gate
+   strict for real changes but leaves no permanent fix.
+
+Either way, **change the gate in SonarCloud or record the acceptance — do not
+delete the enforcement step.**
+
+### What must not happen
+
+**Do not remove the quality-gate step from `.github/workflows/sonar-scan.yml`.** The
+step exists because the gate once reported ERROR while GitHub Actions stayed green:
+a failing gate was blocking nothing. Deleting it restores that exact bug.

@@ -856,6 +856,47 @@ actually disappears.
 
 ✅ **Do not proceed until both `elb` and `elbv2` return empty.**
 
+### 7.1b Then the PersistentVolumeClaims
+
+**This step is not optional, and its absence cost three orphaned volumes.**
+
+`kubernetes/aws/storageclass.yaml` sets `reclaimPolicy: Delete` and says so:
+
+> *"`Retain` would keep the EBS volume after its claim is deleted… **Delete** takes the volume with the claim."*
+
+That is true, and it is still not enough. The reclaim policy is enforced by the
+**EBS CSI controller**, which acts only when a PersistentVolumeClaim is *deleted*.
+`terraform destroy` does not delete PVCs — it deletes the node group and then the
+VPC, so the controller is gone before any claim is reaped. On 2026-12-14 the
+destroy reported all 79 resources removed, `elbv2` and the NAT gateways both
+returned `[]`, and three volumes were still sitting in the account:
+
+```
+vol-0f1c76d111467617c   2 GiB   elasticsearch
+vol-012bcc809509666ff   1 GiB   rabbitmq
+vol-0d358ef27100bad93   1 GiB   redis
+```
+
+A reclaim policy is a promise made by a running controller. Kill the controller
+first and the promise is never called in.
+
+```bash
+kubectl get pvc -A
+kubectl delete pvc --all -A
+```
+
+⏱ Wait until `kubectl get pv` is empty — a moment, not a minute, while the
+controller and nodes are still alive. If a PVC is stuck `Terminating`, it is
+still attached to a running pod: delete the consuming StatefulSet first, then the
+claim.
+
+✅ **Expected:** `kubectl get pvc -A` and `kubectl get pv` both empty.
+
+⚠️ **Do this while the cluster is up.** Once `terraform destroy` has run there is
+no controller left to honour `reclaimPolicy: Delete`, and the volumes must be
+deleted by hand — which §7.3 covers, but by then you have paid for the mistake
+and have to catch it yourself.
+
 ### 7.2 Then the cluster
 
 ```bash

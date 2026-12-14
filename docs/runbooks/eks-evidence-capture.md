@@ -457,6 +457,15 @@ least once and cost a rebuild:
 
 **Diagnosed. One condition fails, and it is a false alarm.**
 
+⚠️ **Read this section as PR #99-specific, not as "the gate always fails on
+coverage".** On 2026-12-14 PR #110 failed the same gate for a completely
+different reason — `new_security_rating` 2, from a `shell:S5332` clear-text
+finding in a script the PR added — and its condition list did not contain
+`new_coverage` at all. The fix below is correct for a docs-only diff; the
+general rule is that the failing condition has to be read per pull request,
+and SonarCloud's per-analysis response only lists the conditions that apply
+to that analysis. Fetch it before assuming which one is red.
+
 The gate verdict, from the SonarCloud API for this pull request:
 
 | Condition | Threshold | Actual | Result |

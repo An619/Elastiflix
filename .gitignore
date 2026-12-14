@@ -45,3 +45,8 @@ render-tmp/
 
 # Vite build output
 frontend/dist/
+
+# Presentation build output - generated from docs/decks/screenshots by build_deck.py.
+# Keep the source images (they are the evidence); never commit the binaries.
+docs/decks/*.pptx
+docs/decks/*.pdf

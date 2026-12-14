@@ -115,6 +115,18 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    # Retry with backoff. On a fresh cluster the first sync can lose a race with a
+    # CRD or a webhook that the chart before it is still installing; Argo CD's
+    # default is 5 attempts and then it reports "Sync failed" and stops trying.
+    # Auto-sync will not re-trigger on its own, because the Git revision has not
+    # changed, so the Application sits there until a human notices. This closes
+    # that gap. Same reasoning as kubernetes/argocd-monitoring-objects.yaml.
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

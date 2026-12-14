@@ -11,6 +11,26 @@ export default defineConfig({
     port: 3000,
     host: true,
   },
+  preview: {
+    port: 8080,
+    host: true,
+    // Hosts are allow-listed, not opened up. Set VITE_PREVIEW_HOST to the single
+    // extra hostname a proxied environment serves the preview on; ordinary
+    // local use needs nothing here and keeps Vite's default protection.
+    allowedHosts: [...(process.env.VITE_PREVIEW_HOST ? [process.env.VITE_PREVIEW_HOST] : [])],
+    proxy: {
+      // Mirrors kubernetes/application/frontend/nginx.conf, which forwards
+      // /api/ to the backend. In this environment there is no backend and no
+      // Elasticsearch, so the target is a stub that answers 503 with a reason
+      // instead of letting requests hang. Point PROXY_TARGET at :17700 to use
+      // a real backend.
+      "/api": {
+        target: process.env.PROXY_TARGET || "http://127.0.0.1:17701",
+        changeOrigin: true,
+        secure: false,
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,

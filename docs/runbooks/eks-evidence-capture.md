@@ -274,3 +274,229 @@ abort             = Updated 0, Ready 2, Available 2
 teardown          = no clusters, no ALBs, no available volumes
 cost              = $______
 ```
+
+---
+
+## The deck set — one pass, in this order
+
+The exact list to capture for the interview deck. Run these in one sitting while
+everything is healthy, **before** teardown. Order matters: cluster-level first,
+then the app, then the tools, then teardown.
+
+Save as `NN-<name>.png` in `~/Desktop/elastiflix-eks-evidence` so filename order
+equals narrative order.
+
+### Cluster state
+
+```bash
+kubectl get nodes -o wide
+```
+Capture `INTERNAL-IP`, the kernel and `CONTAINER-RUNTIME`, not just the
+`Ready` column — a screenshot of four `Ready` words proves very little on its
+own.
+
+```bash
+kubectl get pods -A -o wide
+kubectl get pods -A --sort-by='.status.phase'     # Pending first, if any
+kubectl get pods -A | awk 'NR>1 {print $4}' | sort | uniq -c
+```
+The last line is the one worth pasting into notes: `Running 41`, `Completed 3`.
+A full screen of `Running` is the screenshot; the count is the evidence.
+
+```bash
+kubectl get svc -A
+```
+**Every `EXTERNAL-IP` except the ALB must read `<none>`.** If the ingress-nginx
+controller Service says `LoadBalancer` with a hostname, that is the duplicate-ELB
+bug from 2026-12-13 — you are paying for a second load balancer and
+`terraform destroy` cannot see it. Note the column, then fix it, then re-capture.
+
+```bash
+kubectl get ingress -A
+```
+`ingress-aws.yaml` is applied by `bootstrap-eks.sh` and is not synced by Argo. If
+the ADDRESS column is empty after 5 minutes, the ALB controller has not
+reconciled — do not capture an empty ADDRESS and call it done.
+
+```bash
+kubectl get deploy,statefulset,rollout -n elastiflix
+kubectl get deploy -n elastiflix -o wide
+```
+Expect the frontend as an **Argo Rollout**, the backend as a **Deployment**, both
+`2/2` READY. The `rollout` line is what shows the canary mechanism is real.
+
+### The three that prove the StorageClass fix
+
+This is the whole point of the rebuild. Capture all three, the third one last:
+
+```bash
+kubectl get pvc -A                       # every claim must say Bound
+kubectl get sc                           # gp3 must show (default)
+kubectl get pv -o wide                   # Bound, Retain/Delete, the EBS volume ID
+```
+
+If `pvc -A` shows `Pending`, **stop and fix before capturing anything else** —
+every downstream screenshot will be of a broken application. Then capture **C5**
+(the EBS volume in the AWS console) before teardown; it cannot be recreated.
+
+### The application
+
+**Decision: the app is NOT exposed to the internet.** Nothing is shared with an
+interviewer. `ingress-aws.yaml` ships `scheme: internal` deliberately, the nodes
+sit in private subnets, and choosing not to flip it means no public endpoint, no
+cost while it idles, and no load balancer to forget to delete. The demo is
+screenshots and a screen share, not a URL.
+
+**Capture path — internal, from your own machine:**
+
+```bash
+# The Ingress in ingresses is named app-ingress-public. Do not ask for "elastiflix":
+# that is the nginx one synced by Argo, and on EKS it routes nothing.
+kubectl -n elastiflix get ingress app-ingress-public \
+  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
+
+The ALB is internal, so a browser on your laptop cannot reach that hostname
+unless you are on the VPC (SSM/bastion). For the UI screenshot, tunnel to the
+service instead:
+
+```bash
+kubectl -n elastiflix port-forward svc/frontend 8080:80
+# open http://localhost:8080 and search for "matrix"
+```
+
+That screenshot proves the application runs and serves results. It does **not**
+prove the ALB routes traffic — say so in the caption. If you want the ALB proof
+without exposing it, run in a second terminal:
+
+```bash
+kubectl -n elastiflix port-forward svc/app-ingress-public 80:80   # if the ALB has no local endpoint, skip this
+```
+
+...or simply capture `kubectl get ingress app-ingress-public` showing a populated
+ADDRESS, which proves the controller created an ALB and bound targets.
+
+**Check the API as well as the page.** With `target-type: ip` the ALB addresses
+pod IPs, and `backend-ingress` in `kubernetes/application/network-policy.yaml`
+allows port 17700 only from the public-subnet CIDRs. The frontend (8080) admits
+the ALB; the backend may not. A page that loads while search hangs is that policy,
+not a broken app:
+
+```bash
+kubectl -n elastiflix port-forward svc/frontend 8080:80 &
+curl -s -o /dev/null -w 'page %{http_code}\n'  http://localhost:8080/
+curl -s -m 10      -w 'api  %{http_code}\n' -o /tmp/api.json "http://localhost:8080/api/search?q=matrix"
+head -c 300 /tmp/api.json
+```
+
+If `api` is `000` (timeout) while `page` is `200`, the NetworkPolicy is dropping
+the request. Note it and investigate; do not caption it as working.
+
+Then the advanced routes, one curl each, so you know before you claim:
+
+```bash
+curl -s "http://localhost:8080/api/search?q=matrix"          | head -c 400
+curl -s "http://localhost:8080/api/semantic/search?q=matrix" | head -c 400
+```
+Lexical will return results. **Semantic, hybrid and rerank may not** — they need
+the ELSER/E5 inference pipelines deployed and the models loaded. If they return
+errors or empty, say so; do not caption a broken route as working.
+
+### The tooling
+
+| What | Where | Note |
+|---|---|---|
+| **GitHub Actions, green** | a *successful* full run on `main`, all six gates ✓ and `docker-push` ✓ | Not a PR run and not a red run. The deck currently can only show a red one, because that is all that exists. |
+| **Docker Hub** | `an619/elastiflix-frontend` and `-backend`, Tags tab | Show two tags that are **40-char commit SHAs**. A `latest` tag is not evidence of immutable tagging. |
+| **Argo CD** | Applications list, 6/6 `Healthy` + `Synced` | Prefer the fuller view over the cropped one. |
+| **Grafana** | a cluster dashboard, and one panel with a real series | |
+| **Kibana** | Discover over `filebeat-*`, a non-zero hit count | An empty Kibana view proves logging is configured, not that logs arrived. |
+
+### Teardown
+
+`N1`–`N4` above. Then the four AWS-only items — **A4, C3, C4, C5** — must already
+be captured. Check the folder against this list before you type `terraform destroy`.
+
+---
+
+## Before you tear down
+
+Read this list out loud and tick each one. Every item here has been missed at
+least once and cost a rebuild:
+
+- ☐ `C3` IRSA annotated ServiceAccount
+- ☐ `C4` ALB hostname, and evidence it carries traffic
+- ☐ `C5` EBS volume in the console, tied to a `Bound` PVC
+- ☐ `A4` VPC resource map
+- ☐ application UI screenshot (internal via port-forward) with a caption that
+      says it was captured internally, not through the ALB
+- ☐ Kibana showing a **non-zero** document count
+- ☐ Docker Hub tags that are commit SHAs
+- ☐ one **successful** GitHub Actions run
+
+---
+
+## The one that is actually red: the SonarCloud quality gate
+
+**Diagnosed. One condition fails, and it is a false alarm.**
+
+The gate verdict, from the SonarCloud API for this pull request:
+
+| Condition | Threshold | Actual | Result |
+|---|---|---|---|
+| new_reliability_rating | > 1 | 1 | OK |
+| new_security_rating | > 1 | 1 | OK |
+| new_maintainability_rating | > 1 | 1 | OK |
+| **new_coverage** | **< 80%** | **0.0** | **ERROR** |
+| new_duplicated_lines_density | > 3% | 0.0 | OK |
+| new_security_hotspots_reviewed | < 100% | 100.0 | OK |
+
+Reproduce:
+
+```bash
+curl -s "https://sonarcloud.io/api/qualitygates/project_status?projectKey=An619_Elastiflix&pullRequest=<N>"
+```
+
+### Why the coverage condition fails on a docs-only change
+
+The PR that failed touched **zero lines** of analysed code:
+
+```bash
+git diff --stat origin/main...HEAD -- frontend/src backend/src data-loader scripts
+# (no output)
+```
+
+`sonar.sources` is `frontend/src, backend/src, data-loader, scripts`. The PR changed
+docs, runbooks, Kubernetes YAML and screenshots — none of which Sonar analyses.
+
+So "new code" has **no executable lines**. Sonar reports `new_coverage = 0.0` because
+there is nothing to cover, and `0.0 < 80` fails. The gate is arithmetic on an empty
+set, not a judgement on the change. A docs-only pull request cannot pass a
+coverage-on-new-code gate, which is what makes this a false alarm rather than a
+defect.
+
+### Why not just add tests
+
+There is no production code in the diff. Writing tests for code the PR does not
+change would move the number without testing anything, and the next docs-only PR
+would fail identically. That is treating the symptom.
+
+### The structural fix — two options
+
+1. **Scope the coverage condition to changes that contain code.** In SonarCloud:
+   *Project → Quality Gate → new_coverage*, and use the **"no new code"** / condition
+   scope so the gate is skipped when the diff contains no analysed lines. This is
+   the correct setting for a repository where documentation and manifest changes
+   are a normal class of pull request.
+2. **Override on the PR, once, with a recorded reason.** Accept the pull request in
+   the SonarCloud UI with a note that it contains no analysed code. Keeps the gate
+   strict for real changes but leaves no permanent fix.
+
+Either way, **change the gate in SonarCloud or record the acceptance — do not
+delete the enforcement step.**
+
+### What must not happen
+
+**Do not remove the quality-gate step from `.github/workflows/sonar-scan.yml`.** The
+step exists because the gate once reported ERROR while GitHub Actions stayed green:
+a failing gate was blocking nothing. Deleting it restores that exact bug.

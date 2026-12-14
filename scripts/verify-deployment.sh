@@ -292,6 +292,21 @@ else
     record SKIP "elastiflix.local resolves" "add it to the hosts file (see docs/runbooks)"
   fi
 
+  # On EKS this check cannot pass and must not pretend to try. The default
+  # ingress scheme is `internal` (kubernetes/aws/ingress-aws.yaml): the ALB
+  # reports a VPC address such as 172.20.196.252, reachable only from inside the
+  # VPC, and elastiflix.local resolves to 192.168.49.2 - a Minikube address left
+  # in the hosts file. Neither reaches the ingress, and any answer on host port
+  # 80 comes from something unrelated (IIS, on a default Windows install).
+  #
+  # Reported as FAIL until 2026-12-14, which made every EKS run of a correct
+  # cluster print "Deployment is NOT fully working" and name a Windows service as
+  # the remedy. A check that cannot pass on the platform it is running on should
+  # say so and skip; a permanent false failure is how a gate stops being read.
+  if kubectl config current-context 2>/dev/null | grep -q 'eks'; then
+    record SKIP "elastiflix.local answers on the host" \
+      "EKS with an internal-scheme ALB - not reachable from the host; use kubectl port-forward"
+  else
   # The address field and a hosts entry are both metadata. Neither proves a
   # request reaches the cluster, and this section used to stop there: on
   # Windows with the docker driver the controller is a NodePort service,
@@ -341,6 +356,7 @@ else
         record FAIL "elastiflix.local answers on the host" "HTTP $code from $INGRESS_URL" ;;
     esac
   fi
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -354,15 +370,45 @@ else
 fi
 
 # Query Prometheus through the API server proxy so no port-forward is needed.
-prom_q() {
-  kubectl -n "$NS_MON" get --raw \
-    "/api/v1/namespaces/${NS_MON}/services/http:monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=$1" 2>/dev/null
+#
+# Two functions rather than one, because of a shell fact that cost an hour to
+# notice: a function called as `x=$(f)` runs in a SUBSHELL, so every variable it
+# assigns is lost when it returns. A helper that both prints a result and records
+# why it failed cannot be used that way - the caller only ever sees the output,
+# and an empty string is the same whether Prometheus said "no data", the API
+# server said "forbidden", or the port name was wrong.
+#
+# So prom_probe() is called on its own line. Its assignments persist, its return
+# code carries the verdict, and the body it fetched is in PROM_BODY.
+#
+# Why this matters at all: on 2026-12-14 this script printed
+#   FAIL  SLO recording rule has data   series absent - the rule is not producing
+# while the Prometheus rules page showed all 12 rules OK, last evaluated 2.4s
+# earlier. The rule was fine. The script could not tell "no data" from "no
+# answer", and guessed wrong in a way that blamed the cluster.
+PROM_BODY=""
+PROM_LAST_ERROR=""
+
+prom_probe() {
+  local out rc
+  out=$(kubectl -n "$NS_MON" get --raw \
+    "/api/v1/namespaces/${NS_MON}/services/http:monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=$1" 2>&1)
+  rc=$?
+  if [[ $rc -ne 0 ]]; then
+    # One line, so the summary row stays a row.
+    PROM_LAST_ERROR=$(printf '%s' "$out" | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-120)
+    PROM_BODY=""
+    return 1
+  fi
+  PROM_LAST_ERROR=""
+  PROM_BODY=$out
+  return 0
 }
-prom_result=$(prom_q 'up%7Bjob%3D~%22.*backend.*%22%7D')
-if printf '%s' "$prom_result" | grep -q '"value":\[[^]]*"1"\]'; then
+
+if ! prom_probe 'up%7Bjob%3D~%22.*backend.*%22%7D'; then
+  record SKIP "Prometheus scrapes the backend" "Prometheus not reachable via API: ${PROM_LAST_ERROR}"
+elif printf '%s' "$PROM_BODY" | grep -q '"value":\[[^]]*"1"\]'; then
   record PASS "Prometheus scrapes the backend" "up == 1"
-elif [[ -z "$prom_result" ]]; then
-  record SKIP "Prometheus scrapes the backend" "Prometheus not reachable via API"
 else
   record FAIL "Prometheus scrapes the backend" "no up{job=~.*backend.*} == 1"
 fi
@@ -370,32 +416,50 @@ fi
 if [[ "$QUICK" -eq 1 ]]; then
   record SKIP "SLO recording rule has data" "--quick"
 else
-  # Three outcomes, not two. An absent series means the recording rule is not
-  # producing anything, which is a fault. A series whose value is 0 means the
-  # rule evaluated and the window held no requests, which is normal on an idle
-  # cluster - reporting that as FAIL made a correct deployment print "NOT fully
-  # working" and taught the reader to ignore the summary.
+  # Three states, in order, because they need three different verdicts:
   #
-  # The distinction is not cosmetic: this script is what DEMO.md tells you to
-  # run before a demo, so a false FAIL costs trust in the whole gate.
-  slo=$(prom_q 'elastiflix%3Arequests%3Arate5m')
-  # An empty result array is the signal, not the presence of "metric": the
-  # query returns a vector of zero elements when the recording rule produced
-  # nothing, and a JSON shape check on a field is easier to get wrong.
-  if ! printf '%s' "$slo" | grep -q '"result":\[{'; then
-    record FAIL "SLO recording rule has data" "series absent - the rule is not producing"
+  #   1. Prometheus is not answering from here  -> SKIP, and say why
+  #   2. The counter exists but the rule is null -> the rule is evaluating over a
+  #      window with no traffic. Not a fault. This is the 2026-12-14 case.
+  #   3. The rule returns a value                -> PASS, or SKIP if the value is 0
+  #
+  # The absent-series case (2) was reported as FAIL until now. elastiflix:requests
+  # :rate5m is `sum(rate(elastiflix_http_responses_total{route!="/healthz"}[5m]))`
+  # with no `or vector(0)` - deliberately, since a requests rate that never had
+  # traffic is not the same as zero requests - so the series VANISHES when the 5m
+  # window holds no samples. The ServiceMonitor scrapes every 30s and the backend
+  # is idle between demos, so on an idle but correct cluster this check failed
+  # every single time. The rules page showed all 12 rules OK, last evaluated 2.4s
+  # earlier, while this script printed "the rule is not producing".
+  #
+  # A verification script that fails on a healthy cluster trains the reader to
+  # ignore its summary, which is worse than it being absent.
+  if ! prom_probe 'elastiflix_http_responses_total'; then
+    record SKIP "SLO recording rule has data" \
+      "Prometheus not reachable via API: ${PROM_LAST_ERROR}"
   else
-    val=$(printf '%s' "$slo" | sed -n 's/.*"value":\[[^,]*,*"\([0-9.e+-]*\)".*/\1/p')
-    if [[ -z "$val" ]]; then
-      record SKIP "SLO recording rule has data" "series present but unparseable: ${slo:0:60}"
-    elif awk -v v="$val" 'BEGIN{exit !(v>0)}'; then
-      record PASS "SLO recording rule has data" "requests/5m = ${val}"
-    else
-      # Idle is not broken. Section 4 just sent requests, but a 5m rate needs a
-      # scrape and a rule evaluation before it is non-zero, so 0 immediately
-      # afterwards is the expected reading.
+    counter=$PROM_BODY
+    # The counter itself. If this is absent the scrape or the exporter is wrong,
+    # and that IS a fault - it is the one query here that can distinguish
+    # "no traffic" from "no metric".
+    slo=""
+    if prom_probe 'elastiflix%3Arequests%3Arate5m'; then slo=$PROM_BODY; fi
+    if ! printf '%s' "$counter" | grep -q '"result":\[{'; then
+      record FAIL "SLO recording rule has data" \
+        "elastiflix_http_responses_total absent - exporter or scrape is broken"
+    elif ! printf '%s' "$slo" | grep -q '"result":\[{'; then
       record SKIP "SLO recording rule has data" \
-        "series present, requests/5m = 0 (no traffic in the last 5m; not a fault)"
+        "counter present, rule null (no traffic in the 5m window; not a fault)"
+    else
+      val=$(printf '%s' "$slo" | sed -n 's/.*"value":\[[^,]*,*"\([0-9.e+-]*\)".*/\1/p')
+      if [[ -z "$val" ]]; then
+        record SKIP "SLO recording rule has data" "series present but unparseable: ${slo:0:60}"
+      elif awk -v v="$val" 'BEGIN{exit !(v>0)}'; then
+        record PASS "SLO recording rule has data" "requests/5m = ${val}"
+      else
+        record SKIP "SLO recording rule has data" \
+          "series present, requests/5m = 0 (no traffic in the last 5m; not a fault)"
+      fi
     fi
   fi
 fi

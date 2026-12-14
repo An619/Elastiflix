@@ -202,12 +202,14 @@ Two environments, two very different levels of proof. The AWS migration is **in 
 | **Infrastructure** (VPC, cluster, IAM/IRSA, node group) | n/a | ✅ `terraform apply` and `terraform destroy` both complete; 79 resources created and destroyed, no orphans |
 | **Cluster** | ✅ Single node, all workloads running | ✅ Reaches `Active` (K8s 1.35); nodes join and report `Ready` |
 | **Platform install** (Argo CD, ESO, ingress, kube-prometheus-stack) | ✅ | ✅ Installs and runs |
-| **GitOps sync** | ✅ Applications `Healthy` + `Synced` | ⚠️ Reached 6/6 `Healthy` + `Synced` on 2026-12-09; the later 1.35 rebuild left 3 `Degraded` and 1 `Missing` (CRD ordering + StorageClass) |
-| **ALB routing to the app** | n/a (ingress-nginx) | ❌ Never proven — a traffic-carrying ALB was not stood up before teardown |
-| **Search results on EKS** | ✅ | ❌ Never proven |
-| **Alert delivery** | ✅ Prometheus → Alertmanager → Mailpit, and → Mailtrap sandbox (SLO burn-rate alerts delivered) | ⚠️ Not exercised |
-| **Backup / restore** | ⚠️ SLM snapshot + S3 repository registration implemented; a full **restore** has not been rehearsed end to end | ⚠️ Not exercised |
-| **Advanced search** (semantic / hybrid / rerank) | ⚠️ Routes exist and respond; result **quality** is not measured | ⚠️ Same |
+| **GitOps sync** | ✅ Applications `Healthy` + `Synced` | ⚠️ Reached 6/6 `Healthy` + `Synced` on 2026-12-09; the later 1.35 rebuild left 3 `Degraded` and 1 `Missing` (CRD ordering + StorageClass). **Expected to close in the rebuild** — retry/backoff added to all five Applications, and the StorageClass they were waiting on is now in the tree |
+| **ALB routing to the app** | n/a (ingress-nginx) | ❌ Never proven. **Not part of the planned rebuild** — the demo stays internal, so this will remain unproven after it, and stays in the deck as a stated limitation |
+| **Search results on EKS** | ✅ | ❌ Never proven. **Expected to close in the rebuild**, once the data tier binds a volume. Only lexical search is expected to pass — see the advanced-search row below |
+| **Alert delivery** | ✅ Prometheus → Alertmanager → Mailpit, and → Mailtrap sandbox (SLO burn-rate alerts delivered) | ⚠️ Not exercised. **Expected to close in the rebuild** — the same monitoring stack installs there; it needs one observed alert, not an assumption |
+| **Backup / restore** | ⚠️ SLM snapshot + S3 repository registration implemented; a full **restore** has not been rehearsed end to end | ⚠️ Not exercised. **Unaffected by the rebuild** — a rehearsal is separate work, and this row does not become ✅ just because a cluster came up |
+| **Advanced search** (semantic / hybrid / rerank) | ⚠️ Routes exist and respond; result **quality** is not measured | ⚠️ Same. **Not expected to close in the rebuild** — these routes need the ELSER/E5 inference pipelines loaded and quality measured. Treat as unproven until it is |
+
+Cells marked **expected to close in the rebuild** name the reason, not a promise: each one says *why* it should change and *what evidence* would change it. A row that has no such marker will not move when the cluster is rebuilt — ALB routing, backup restore and advanced search are excluded on purpose, because none of them is exercised by bringing the application up.
 
 **What has been torn down.** The EKS cluster no longer exists. It was built, proven as far as the table allows, and destroyed — `terraform destroy` removed all 79 resources, and teardown additionally checks the classic ELB, `elbv2` load balancers and non-`deleted` gateways that `terraform destroy` cannot see.
 

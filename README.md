@@ -194,11 +194,11 @@ cd ..
 
 ## 🚦 Deployment status
 
-Two environments, two very different levels of proof. This table is the honest version; it is the first thing to read before quoting the project anywhere.
+Two environments, two very different levels of proof. The AWS migration is **in progress**: the infrastructure is built and torn down cleanly, and the application tier on EKS is the remaining piece, with the fix written and a rebuild planned. This table is the honest version; it is the first thing to read before quoting the project anywhere.
 
 | Area | Minikube / local | AWS EKS |
 |---|---|---|
-| **Application tier** (frontend, backend, Elasticsearch, Redis, RabbitMQ) | ✅ Implemented and verified — `scripts/verify-deployment.sh` reports `43 passed, 0 failed, 2 skipped` | ⚠️ **Not verified.** On the last build every stateful pod stayed `Pending` (`no storage class is set`) and the backend `CrashLoopBackOff`ed. Fix merged; the build has not been re-run |
+| **Application tier** (frontend, backend, Elasticsearch, Redis, RabbitMQ) | ✅ Implemented and verified — `scripts/verify-deployment.sh` reports `43 passed, 0 failed, 2 skipped` | 🚧 **Migration in progress.** On the last build every stateful pod stayed `Pending` (`no storage class is set`) and the backend `CrashLoopBackOff`ed. The gp3 StorageClass fix is merged; the rebuild that proves it has not run yet |
 | **Infrastructure** (VPC, cluster, IAM/IRSA, node group) | n/a | ✅ `terraform apply` and `terraform destroy` both complete; 79 resources created and destroyed, no orphans |
 | **Cluster** | ✅ Single node, all workloads running | ✅ Reaches `Active` (K8s 1.35); nodes join and report `Ready` |
 | **Platform install** (Argo CD, ESO, ingress, kube-prometheus-stack) | ✅ | ✅ Installs and runs |

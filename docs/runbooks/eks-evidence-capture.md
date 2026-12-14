@@ -341,18 +341,62 @@ every downstream screenshot will be of a broken application. Then capture **C5**
 
 ### The application
 
-Open the ALB DNS name from `kubectl get ingress -A` in a browser, over HTTP
-(there is no certificate), and search for `matrix`.
+**Decision: the app is NOT exposed to the internet.** Nothing is shared with an
+interviewer. `ingress-aws.yaml` ships `scheme: internal` deliberately, the nodes
+sit in private subnets, and choosing not to flip it means no public endpoint, no
+cost while it idles, and no load balancer to forget to delete. The demo is
+screenshots and a screen share, not a URL.
 
-Capture: results rendered in the UI, **and** the browser address bar showing the
-ALB hostname — otherwise the screenshot does not prove it came from AWS.
+**Capture path — internal, from your own machine:**
+
+```bash
+# The Ingress in ingresses is named app-ingress-public. Do not ask for "elastiflix":
+# that is the nginx one synced by Argo, and on EKS it routes nothing.
+kubectl -n elastiflix get ingress app-ingress-public \
+  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
+
+The ALB is internal, so a browser on your laptop cannot reach that hostname
+unless you are on the VPC (SSM/bastion). For the UI screenshot, tunnel to the
+service instead:
+
+```bash
+kubectl -n elastiflix port-forward svc/frontend 8080:80
+# open http://localhost:8080 and search for "matrix"
+```
+
+That screenshot proves the application runs and serves results. It does **not**
+prove the ALB routes traffic — say so in the caption. If you want the ALB proof
+without exposing it, run in a second terminal:
+
+```bash
+kubectl -n elastiflix port-forward svc/app-ingress-public 80:80   # if the ALB has no local endpoint, skip this
+```
+
+...or simply capture `kubectl get ingress app-ingress-public` showing a populated
+ADDRESS, which proves the controller created an ALB and bound targets.
+
+**Check the API as well as the page.** With `target-type: ip` the ALB addresses
+pod IPs, and `backend-ingress` in `kubernetes/application/network-policy.yaml`
+allows port 17700 only from the public-subnet CIDRs. The frontend (8080) admits
+the ALB; the backend may not. A page that loads while search hangs is that policy,
+not a broken app:
+
+```bash
+kubectl -n elastiflix port-forward svc/frontend 8080:80 &
+curl -s -o /dev/null -w 'page %{http_code}\n'  http://localhost:8080/
+curl -s -m 10      -w 'api  %{http_code}\n' -o /tmp/api.json "http://localhost:8080/api/search?q=matrix"
+head -c 300 /tmp/api.json
+```
+
+If `api` is `000` (timeout) while `page` is `200`, the NetworkPolicy is dropping
+the request. Note it and investigate; do not caption it as working.
 
 Then the advanced routes, one curl each, so you know before you claim:
 
 ```bash
-ALB=$(kubectl -n elastiflix get ingress elastiflix -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-curl -s "http://$ALB/api/search?q=matrix"     | head -c 400
-curl -s "http://$ALB/api/semantic/search?q=matrix" | head -c 400
+curl -s "http://localhost:8080/api/search?q=matrix"          | head -c 400
+curl -s "http://localhost:8080/api/semantic/search?q=matrix" | head -c 400
 ```
 Lexical will return results. **Semantic, hybrid and rerank may not** — they need
 the ELSER/E5 inference pipelines deployed and the models loaded. If they return
@@ -384,7 +428,8 @@ least once and cost a rebuild:
 - ☐ `C4` ALB hostname, and evidence it carries traffic
 - ☐ `C5` EBS volume in the console, tied to a `Bound` PVC
 - ☐ `A4` VPC resource map
-- ☐ application UI with the ALB hostname visible in the address bar
+- ☐ application UI screenshot (internal via port-forward) with a caption that
+      says it was captured internally, not through the ALB
 - ☐ Kibana showing a **non-zero** document count
 - ☐ Docker Hub tags that are commit SHAs
 - ☐ one **successful** GitHub Actions run

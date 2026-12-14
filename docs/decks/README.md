@@ -112,7 +112,11 @@ Captured ones are ticked and filed under `screenshots/rebuild/`.
 1. `kubectl get nodes -o wide` — **2 nodes**, not the 3 this list claimed while
    the build was running. `terraform/main.tf` sets `desired_size = 2`
    (min 1, max 3), and that is what the cluster produced.
-   ✅ `rebuild/01-nodes-wide.png`
+   ✅ `rebuild/01-nodes-ready.png` — both the plain form and a
+   `custom-columns` form, so the shot shows the columns that matter without the
+   `-o wide` line wrapping at this terminal width. `-o wide` needs ~2400px; at
+   1825 the node name wraps and the last column runs to the edge, which reads as
+   truncated even when it is not.
 2. `kubectl get pods -A -o wide`, plus the phase count
    ✅ `rebuild/02-pods-all.png`
 3. `kubectl get ns` — **no `elastiflix` namespace at this point.** The pair with

@@ -1,0 +1,521 @@
+<title>Build, Prove, Tear Down</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+
+<style>
+  :root{
+    --ground:#0E1117;
+    --surface:#161B25;
+    --surface-2:#1E2531;
+    --edge:#2B3342;
+    --ink:#EAECF2;
+    --muted:#868FA3;
+    --amber:#FFB020;
+    --teal:#54B9C9;
+    --rose:#E5736B;
+
+    --display:"Bricolage Grotesque",Georgia,serif;
+    --body:"Source Sans 3",system-ui,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+
+    --pad:clamp(1.75rem,5vw,5rem);
+  }
+
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;background:var(--ground);color:var(--ink);
+    font-family:var(--body);
+    font-size:clamp(1rem,0.55vw + 0.9rem,1.2rem);
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  .deck{position:relative;height:100dvh;overflow:hidden;}
+  .slide{
+    position:absolute;inset:0;display:none;flex-direction:column;
+    justify-content:center;gap:1.5rem;
+    padding:var(--pad);padding-bottom:calc(var(--pad) + 2.5rem);
+    overflow-y:auto;
+  }
+  .slide[data-active]{display:flex;animation:rise .38s cubic-bezier(.2,.7,.3,1) both;}
+  @keyframes rise{from{opacity:0;transform:translateY(14px);}to{opacity:1;transform:none;}}
+  @media (prefers-reduced-motion:reduce){
+    .slide[data-active]{animation:none;}
+    *{transition:none !important;}
+  }
+
+  .wrap{width:min(1100px,100%);margin:0 auto;display:flex;flex-direction:column;gap:1.4rem;}
+
+  .eyebrow{
+    font-family:var(--mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--amber);margin:0;
+  }
+  h1{
+    font-family:var(--display);font-weight:800;
+    font-size:clamp(2.3rem,6vw,4.8rem);line-height:.98;
+    letter-spacing:-.02em;margin:0;text-wrap:balance;
+  }
+  h2{
+    font-family:var(--display);font-weight:600;
+    font-size:clamp(1.8rem,4vw,3rem);line-height:1.05;
+    letter-spacing:-.015em;margin:0;text-wrap:balance;
+  }
+  .lede{font-size:clamp(1.02rem,1.3vw,1.3rem);color:var(--muted);max-width:64ch;margin:0;}
+
+  ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:.8rem;}
+  li{display:flex;gap:.85rem;align-items:baseline;max-width:66ch;font-size:clamp(1rem,1.1vw,1.22rem);}
+  li::before{
+    content:"";flex:none;width:.5rem;height:.5rem;margin-top:.5em;
+    background:var(--amber);transform:rotate(45deg);
+  }
+  li b{font-weight:600;color:#fff;}
+
+  code{
+    font-family:var(--mono);font-size:.86em;background:var(--surface-2);
+    border:1px solid var(--edge);padding:.1em .4em;border-radius:3px;color:var(--teal);
+  }
+
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1rem;}
+  .card{
+    background:var(--surface);border:1px solid var(--edge);border-radius:8px;
+    padding:1.1rem 1.2rem;display:flex;flex-direction:column;gap:.4rem;
+  }
+  .card h3{font-family:var(--display);font-size:1.15rem;font-weight:600;margin:0;color:#fff;}
+  .card p{margin:0;color:var(--muted);font-size:.95rem;}
+  .card .tag{
+    font-family:var(--mono);font-size:.68rem;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--teal);
+  }
+  .card.warn{border-color:var(--rose);}
+  .card.warn .tag{color:var(--rose);}
+
+  pre{
+    font-family:var(--mono);background:var(--surface);
+    border:1px solid var(--edge);border-left:3px solid var(--amber);
+    border-radius:6px;padding:1rem 1.15rem;margin:0;overflow-x:auto;
+    font-size:clamp(.76rem,.95vw,.92rem);line-height:1.6;color:var(--ink);
+    white-space:pre-wrap;
+  }
+  pre .c{color:var(--muted);}
+  pre .k{color:var(--amber);}
+  pre .s{color:var(--teal);}
+  pre .bad{color:var(--rose);}
+
+  table{border-collapse:collapse;width:100%;font-size:clamp(.82rem,.95vw,.98rem);}
+  th,td{text-align:left;padding:.55rem .75rem;border-bottom:1px solid var(--edge);vertical-align:top;}
+  th{
+    font-family:var(--mono);font-size:.68rem;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--amber);font-weight:400;
+  }
+  td:first-child{color:#fff;font-weight:600;}
+  td{color:var(--muted);}
+  .scroll{overflow-x:auto;}
+  .ok{color:var(--teal);font-weight:600;}
+  .no{color:var(--rose);font-weight:600;}
+
+  .note{
+    border-left:3px solid var(--teal);padding:.6rem 0 .6rem 1rem;
+    color:var(--muted);max-width:64ch;font-size:1rem;
+  }
+  .note b{color:var(--ink);font-weight:600;}
+  .note.rose{border-left-color:var(--rose);}
+
+  .chrome{
+    position:fixed;left:0;right:0;bottom:0;
+    display:flex;align-items:center;justify-content:space-between;
+    gap:1rem;padding:.7rem var(--pad);
+    background:linear-gradient(to top,var(--ground) 55%,transparent);
+    font-family:var(--mono);font-size:.72rem;letter-spacing:.1em;
+    color:var(--muted);pointer-events:none;
+  }
+  .chrome .brand{text-transform:uppercase;}
+  .chrome .nums{color:var(--ink);font-variant-numeric:tabular-nums;}
+  .chrome button{
+    pointer-events:auto;background:var(--surface);color:var(--ink);
+    border:1px solid var(--edge);border-radius:4px;
+    font-family:var(--mono);font-size:.8rem;
+    width:2rem;height:2rem;cursor:pointer;
+  }
+  .chrome button:hover{border-color:var(--amber);color:var(--amber);}
+  .chrome button:focus-visible{outline:2px solid var(--amber);outline-offset:2px;}
+  .ctrl{display:flex;gap:.4rem;align-items:center;}
+  .bar{position:fixed;top:0;left:0;height:2px;background:var(--amber);transition:width .3s ease;}
+</style>
+
+<div class="bar" id="bar"></div>
+
+<div class="deck" id="deck">
+
+  <!-- 1 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Terraform · EKS · Argo CD · Prometheus</p>
+      <h1>Build it.<br>Prove it.<br>Tear it down.</h1>
+      <p class="lede">One day, one real AWS account, one instruction I wrote for myself:
+      if I cannot prove it in a live cluster, I do not get to claim it — and it does
+      not stay running while I sleep.</p>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">The premise</p>
+      <h2>Everything so far ran on a laptop</h2>
+      <p class="lede">The Minikube cluster proved the manifests were valid. It could not
+      prove any of the things that only exist in the cloud.</p>
+      <div class="cols">
+        <div class="card">
+          <span class="tag">Minikube could not</span>
+          <h3>Authorise anything</h3>
+          <p>SealedSecrets stood in for IAM. No STS call was ever made.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Minikube could not</span>
+          <h3>Enforce a NetworkPolicy</h3>
+          <p>Calico did that. The VPC CNI's own enforcement was untested.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Minikube could not</span>
+          <h3>Provision a real volume</h3>
+          <p><code>hostPath</code>. No CSI driver, no EBS, no bind.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Minikube could not</span>
+          <h3>Create the platform</h3>
+          <p>Terraform was never in the loop at all.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act one — the build</p>
+      <h2>79 resources, one command</h2>
+      <pre><span class="c">$ terraform -chdir=terraform apply eks.tfplan</span>
+
+module.vpc.vpc.this[0]: Creating...
+module.eks.aws_eks_cluster.this[0]: Creating...
+module.eks.aws_eks_node_group.this[0]: Still creating... [01m00s elapsed]
+aws_eks_addon.ebs_csi: Creation complete after 38s
+
+<span class="k">Apply complete! Resources: 5 added, 0 changed, 1 destroyed.</span>
+<span class="c">(first apply: 79 created — the plan above is the second, after a
+required instance-type change; the node group rolled)</span></pre>
+      <div class="cols">
+        <div class="card">
+          <span class="tag">Cluster</span>
+          <h3>elastiflix-eks</h3>
+          <p>Kubernetes 1.35. Standard support to 27 March 2027.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Nodes</span>
+          <h3>2 × m7i-flex.large</h3>
+          <p>Amazon Linux 2023, containerd 2.3.7, both <span class="ok">Ready</span>.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Network</span>
+          <h3>VPC across 3 AZs</h3>
+          <p>Private subnets, one NAT gateway, endpoints allowlisted to a /24.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act one — the platform</p>
+      <h2>Eight releases. Six applications.</h2>
+      <div class="scroll">
+        <table>
+          <tr><th>Layer</th><th>Installed</th><th>Proven how</th></tr>
+          <tr><td>Argo CD</td><td>10.20.6</td><td>Six Applications registered, syncing from Git</td></tr>
+          <tr><td>ingress-nginx</td><td>4.15.1</td><td>Controller running — but see defect 9</td></tr>
+          <tr><td>Argo Rollouts</td><td>2.43.12</td><td>Frontend runs as a <code>Rollout</code>, not a Deployment</td></tr>
+          <tr><td>External Secrets</td><td>2.15.0</td><td>Synced <code>redis-secret</code> and <code>rabbitmq-secret</code> from Secrets Manager</td></tr>
+          <tr><td>kube-prometheus-stack</td><td>58.2.2</td><td>Prometheus 2/2, Alertmanager 2/2, Grafana 3/3</td></tr>
+          <tr><td>AWS LB Controller</td><td>1.7.2</td><td>IRSA annotation verified <em>in the cluster</em></td></tr>
+          <tr><td>Falco</td><td>9.2.2</td><td>Pods running on managed nodes</td></tr>
+        </table>
+      </div>
+      <p class="note"><b>IRSA was the point.</b> Two roles existed and both were confirmed
+      from inside the running cluster, not from Terraform's output —
+      <code>arn:aws:iam::189053740761:role/elastiflix-alb-role</code> and
+      <code>…:role/elastiflix-eso-role</code>. That is a real STS trust path,
+      which Minikube could never have shown.</p>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act two — the pivot</p>
+      <h2>Bootstrap said complete.<br>Nothing had started.</h2>
+      <pre><span class="c">$ kubectl get pods -A | grep -v Running</span>
+
+elastic-stack   elasticsearch-0      <span class="bad">0/1  Pending</span>           42m
+elastiflix      backend-558d48df45   <span class="bad">0/1  CrashLoopBackOff</span>  15 restarts
+infra           rabbitmq-…           <span class="bad">0/1  Pending</span>           42m
+infra           redis-…              <span class="bad">0/1  Pending</span>           42m
+
+elastiflix      frontend-759cff7f48  <span class="s">1/1  Running</span>
+elastiflix      frontend-759cff7f48  <span class="s">1/1  Running</span></pre>
+      <p class="lede">The script printed <code>Bootstrap complete.</code> The Argo tiles
+      mostly said <code>Synced</code>. Both were telling the truth. Neither was telling
+      the whole story.</p>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act two — the diagnosis</p>
+      <h2>One line, in an event log</h2>
+      <pre><span class="c">$ kubectl -n infra describe pvc redis-pvc | sed -n '/Events:/,$p'</span>
+
+Type     Reason          Age                     From                       Message
+----     ------          ----                    ----                       -------
+Warning  FailedBinding   <span class="bad">4m43s (x162 over 44m)</span>  persistentvolume-controller
+         <span class="bad">no persistent volumes available for this claim and no storage class is set</span></pre>
+      <ul>
+        <li><b>No StorageClass existed anywhere in the repository.</b> Every PVC omits
+        <code>storageClassName</code> and asks for the cluster default.</li>
+        <li>Minikube ships one. <b>EKS ships the EBS CSI driver and no class</b> — creating
+        one is the caller's job, and Terraform never did it.</li>
+        <li>So the claim never bound, so the pod never scheduled, so the backend had no
+        database, so it crash-looped, so three Applications reported
+        <code>Degraded</code>.</li>
+      </ul>
+      <p class="note rose"><b>162 retries over 44 minutes.</b> The failure was never
+      intermittent. It was reported every time and read by nobody, including me.</p>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act two — why it read as a mystery</p>
+      <h2>Synced is not Healthy. Healthy is not Running.</h2>
+      <div class="scroll">
+        <table>
+          <tr><th>Argo said</th><th>What it meant</th><th>Actual cause</th></tr>
+          <tr><td>Synced / Degraded ×3</td><td>Git and cluster agree; an object is unhealthy</td><td>PVC unbound → pods Pending → backend crash-looping</td></tr>
+          <tr><td>Missing + Sync failed</td><td>The object does not exist at all</td><td><code>skipCrds: true</code> and nothing else installed the CRDs</td></tr>
+          <tr><td>Healthy + Sync failed</td><td>Running, but could not apply or prune</td><td>Alertmanager's Secret was never created</td></tr>
+          <tr><td>Synced / Healthy</td><td>Genuinely fine</td><td><code>monitoring</code>, <code>namespaces</code></td></tr>
+        </table>
+      </div>
+      <p class="note">Not one of those four was an Argo CD fault. <b>In every case Argo
+      reported accurately and the repository was wrong.</b></p>
+    </div>
+  </section>
+
+  <!-- 8 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act two — the count</p>
+      <h2>Ten defects. None visible without running it.</h2>
+      <div class="scroll">
+        <table>
+          <tr><th>#</th><th>Defect</th><th>How it announced itself</th></tr>
+          <tr><td>1</td><td><code>t3.large</code> not eligible on a Free Plan account</td><td>ASG launch failure, by name</td></tr>
+          <tr><td>2</td><td><code>vpc-cni</code> config used an env var not in the add-on schema</td><td>JSON schema validation rejection</td></tr>
+          <tr><td>3</td><td>No EKS access entry for the IAM principal</td><td><code>401</code> from <code>kubectl</code></td></tr>
+          <tr><td>4</td><td>Endpoint allowlist was a <code>/32</code> and the IP drifted</td><td><code>i/o timeout</code>, not a 403</td></tr>
+          <tr><td>5</td><td><code>tr | head</code> under <code>pipefail</code> → SIGPIPE</td><td>Script died silently, exit 141</td></tr>
+          <tr><td>6</td><td><code>skipCrds: true</code>, no CRDs installed elsewhere</td><td><code>failed to discover … monitoring.coreos.com/v1</code></td></tr>
+          <tr><td>7</td><td><code>useExistingSecret: true</code> without the Secret</td><td>Alertmanager stuck <code>Init:0/1</code></td></tr>
+          <tr><td>8</td><td><b>No StorageClass anywhere</b></td><td><code>FailedBinding</code> ×162</td></tr>
+          <tr><td>9</td><td>ingress-nginx Service defaulted to <code>LoadBalancer</code></td><td>A classic ELB that outlived the cluster</td></tr>
+          <tr><td>10</td><td>My own <code>--type=merge</code> patch wiped a <code>securityContext</code></td><td>PodSecurity <code>restricted</code> rejected the new ReplicaSet</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act three — the fixes</p>
+      <h2>Four of them went back into the repository</h2>
+      <div class="cols">
+        <div class="card">
+          <span class="tag">Fix 1</span>
+          <h3>A StorageClass, on EKS only</h3>
+          <p><code>kubernetes/aws/storageclass.yaml</code> — gp3, EBS CSI,
+          <code>WaitForFirstConsumer</code>. Deliberately not under
+          <code>kubernetes/namespaces/</code>: Minikube already has a default class and
+          a second one would break it.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Fix 2</span>
+          <h3>The chart's load balancer</h3>
+          <p><code>--set controller.service.type=ClusterIP</code>. The classic ELB was the
+          one thing <code>kubectl delete ingress</code> and <code>terraform destroy</code>
+          both missed.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Fix 3</span>
+          <h3>Stop skipping CRDs</h3>
+          <p><code>skipCrds</code> removed, plus a retry block on
+          <code>monitoring-objects</code> — auto-sync does not re-trigger when the blocker
+          is a server-side API rather than a Git change.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Fix 4</span>
+          <h3>Make the script prove it</h3>
+          <p>Bounded waits on every stateful pod, the backend rollout and three
+          <code>Healthy</code> Applications — <b>before</b> the billable ALB is created.</p>
+        </div>
+      </div>
+      <p class="note">The fourth is the one that matters. The other three fix symptoms
+      of a script that could finish successfully while nothing ran.</p>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Act three — the bill</p>
+      <h2>$1.35. Nothing left behind.</h2>
+      <div class="cols">
+        <div class="card">
+          <span class="tag">Spent</span>
+          <h3>~4h45m running</h3>
+          <p>Control plane $0.10/hr, NAT $0.045/hr, two <code>m7i-flex.large</code>,
+          and one accidental classic ELB.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Destroyed</span>
+          <h3>79 of 79</h3>
+          <p>The same count the apply created. Nodes <code>terminated</code>, NAT
+          <code>deleted</code>, volumes and ENIs <code>NotFound</code>.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Survives on purpose</span>
+          <h3>State bucket + KMS key</h3>
+          <p>The bucket holds the state file Terraform is reading. The key is
+          <code>PendingDeletion</code> until 12 January — about $1, then zero.</p>
+        </div>
+      </div>
+      <pre><span class="c">$ aws ec2 describe-volumes --volume-ids vol-0f51590f8b65400b0</span>
+<span class="bad">An error occurred (InvalidVolume.NotFound)</span>
+<span class="c">"does not exist" is better evidence than an empty list.</span></pre>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">What I actually proved</p>
+      <h2>Be precise, because the deck will be read closely</h2>
+      <div class="scroll">
+        <table>
+          <tr><th>Claim</th><th>Verdict</th></tr>
+          <tr><td>Terraform builds a working EKS cluster</td><td class="ok">Proven</td></tr>
+          <tr><td>Nodes join, VPC CNI with network policy, EBS CSI installed</td><td class="ok">Proven</td></tr>
+          <tr><td>IRSA authorises real AWS APIs from a pod</td><td class="ok">Proven — annotated SA, verified in-cluster</td></tr>
+          <tr><td>External Secrets reads Secrets Manager</td><td class="ok">Proven — two Secrets synced</td></tr>
+          <tr><td>The observability platform runs</td><td class="ok">Proven — Grafana, Prometheus, Alertmanager</td></tr>
+          <tr><td>GitOps applies the repository to a cluster</td><td class="ok">Proven — six Applications</td></tr>
+          <tr><td>The frontend serves</td><td class="ok">Proven — two pods <code>1/1 Running</code></td></tr>
+          <tr><td><b>The stateful tier runs</b></td><td class="no">Not proven — no StorageClass, so never scheduled</td></tr>
+          <tr><td><b>Search returns results on EKS</b></td><td class="no">Not proven — its backing services never started</td></tr>
+          <tr><td><b>An ALB routed to the app</b></td><td class="no">Not proven — the only LB was a classic ELB from nginx</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Appendix — how this was built</p>
+      <h2>AI-assisted, and the errors are listed flatly</h2>
+      <p class="lede">An AI assistant wrote most of the code and documentation. I ran
+      everything against real hardware, and every defect above came from output I
+      produced. So did the assistant's mistakes.</p>
+      <div class="scroll">
+        <table>
+          <tr><th>The assistant got wrong</th><th>Consequence</th></tr>
+          <tr><td>Used <code>arn:aws:iam::…</code> for an EKS access policy</td><td>InvalidParameterException</td></tr>
+          <tr><td>Wrote the <code>tr | head</code> password generator</td><td>Silent exit 141 under <code>pipefail</code></td></tr>
+          <tr><td>Patched a container list with <code>--type=merge</code></td><td>Destroyed the <code>securityContext</code>; PodSecurity rejected the rollout</td></tr>
+          <tr><td>Wrote a <code>sed</code> whose replacement contained the delimiter</td><td>Failed, then worked with a different delimiter</td></tr>
+          <tr><td>Verified volumes with <code>status=available</code></td><td>A filter that selects <em>detached</em> volumes — cannot detect the leak it was written for</td></tr>
+          <tr><td>Put the StorageClass under <code>kubernetes/namespaces/</code></td><td>Would have broken Minikube; moved to <code>kubernetes/aws/</code></td></tr>
+          <tr><td>Said the monitoring app would self-heal "within a minute"</td><td>It did not; it needed a retry block</td></tr>
+        </table>
+      </div>
+      <p class="note">The corrections are the part that shows the work was verified
+      rather than accepted. Two of the seven were caught only because the output
+      disagreed with the claim.</p>
+    </div>
+  </section>
+
+  <!-- 13 -->
+  <section class="slide">
+    <div class="wrap">
+      <p class="eyebrow">Close</p>
+      <h2>The cluster is gone.<br>The commit is not.</h2>
+      <ul>
+        <li><b>Build, prove, tear down</b> — a cluster you leave running is a bill you
+        forgot, and a claim you never re-tested.</li>
+        <li><b>A green pipeline is not a working system.</b> Every assertion in the
+        bootstrap script now fails loudly, because the previous version printed
+        success while nothing ran.</li>
+        <li><b>The two strongest artefacts are failures</b> — a PVC event log and an
+        admission controller rejecting a bad rollout while the old version kept
+        serving.</li>
+        <li><b>What I would do differently:</b> assert the workload tier before creating
+        anything billable, and never trust a status field I have not defined.</li>
+      </ul>
+      <p class="note">Next build starts from <code>main</code>, where the StorageClass
+      already exists — so the first sync should be green, or it stops with the reason.</p>
+    </div>
+  </section>
+
+</div>
+
+<div class="chrome">
+  <span class="brand">Build · Prove · Tear down</span>
+  <span class="ctrl">
+    <button id="prev" aria-label="Previous slide">←</button>
+    <span class="nums"><span id="cur">1</span> / <span id="tot">13</span></span>
+    <button id="next" aria-label="Next slide">→</button>
+  </span>
+</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const cur = document.getElementById('cur');
+  const bar = document.getElementById('bar');
+  let i = 0;
+
+  document.getElementById('tot').textContent = slides.length;
+
+  function show(n){
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => k === i ? s.setAttribute('data-active','') : s.removeAttribute('data-active'));
+    cur.textContent = i + 1;
+    bar.style.width = ((i + 1) / slides.length * 100) + '%';
+    if (location.hash !== '#' + (i + 1)) history.replaceState(null, '', '#' + (i + 1));
+  }
+
+  document.getElementById('next').onclick = () => show(i + 1);
+  document.getElementById('prev').onclick = () => show(i - 1);
+
+  addEventListener('keydown', e => {
+    if (['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)) { e.preventDefault(); show(i + 1); }
+    if (['ArrowLeft','ArrowUp','PageUp'].includes(e.key))          { e.preventDefault(); show(i - 1); }
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End')  show(slides.length - 1);
+  });
+
+  show(parseInt(location.hash.slice(1), 10) - 1 || 0);
+</script>

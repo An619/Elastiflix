@@ -194,26 +194,36 @@ cd ..
 
 ## 🚦 Deployment status
 
-Two environments, two very different levels of proof. The AWS migration is **in progress**: the infrastructure is built and torn down cleanly, and the application tier on EKS is the remaining piece, with the fix written and a rebuild planned. This table is the honest version; it is the first thing to read before quoting the project anywhere.
+The following are **recorded results, not a live AWS inventory**. The reported
+EKS verifier run is dated **14 December 2026**: `42 passed, 0 failed, 3 skipped`.
+The separate Minikube run reported `43 passed, 0 failed, 2 skipped`. These dates
+and totals are reported session records; the verifier output is not included here
+as independently auditable evidence. The older [EKS day runbook](docs/runbooks/eks-day.md)
+attributes `42 passed, 0 failed, 3 skipped` to Minikube instead; the original
+transcripts are needed to resolve that conflict. The EKS environment was reported
+destroyed after validation; current AWS state has not been verified.
 
-| Area | Minikube / local | AWS EKS |
-|---|---|---|
-| **Application tier** (frontend, backend, Elasticsearch, Redis, RabbitMQ) | ✅ Implemented and verified — `scripts/verify-deployment.sh` reports `43 passed, 0 failed, 2 skipped` | 🚧 **Migration in progress.** On the last build every stateful pod stayed `Pending` (`no storage class is set`) and the backend `CrashLoopBackOff`ed. The gp3 StorageClass fix is merged; the rebuild that proves it has not run yet |
-| **Infrastructure** (VPC, cluster, IAM/IRSA, node group) | n/a | ✅ `terraform apply` and `terraform destroy` both complete; 79 resources created and destroyed, no orphans |
-| **Cluster** | ✅ Single node, all workloads running | ✅ Reaches `Active` (K8s 1.35); nodes join and report `Ready` |
-| **Platform install** (Argo CD, ESO, ingress, kube-prometheus-stack) | ✅ | ✅ Installs and runs |
-| **GitOps sync** | ✅ Applications `Healthy` + `Synced` | ⚠️ Reached 6/6 `Healthy` + `Synced` on 2026-12-09; the later 1.35 rebuild left 3 `Degraded` and 1 `Missing` (CRD ordering + StorageClass). **Expected to close in the rebuild** — retry/backoff added to all five Applications, and the StorageClass they were waiting on is now in the tree |
-| **ALB routing to the app** | n/a (ingress-nginx) | ❌ Never proven. **Not part of the planned rebuild** — the demo stays internal, so this will remain unproven after it, and stays in the deck as a stated limitation |
-| **Search results on EKS** | ✅ | ❌ Never proven. **Expected to close in the rebuild**, once the data tier binds a volume. Only lexical search is expected to pass — see the advanced-search row below |
-| **Alert delivery** | ✅ Prometheus → Alertmanager → Mailpit, and → Mailtrap sandbox (SLO burn-rate alerts delivered) | ⚠️ Not exercised. **Expected to close in the rebuild** — the same monitoring stack installs there; it needs one observed alert, not an assumption |
-| **Backup / restore** | ⚠️ SLM snapshot + S3 repository registration implemented; a full **restore** has not been rehearsed end to end | ⚠️ Not exercised. **Unaffected by the rebuild** — a rehearsal is separate work, and this row does not become ✅ just because a cluster came up |
-| **Advanced search** (semantic / hybrid / rerank) | ⚠️ Routes exist and respond; result **quality** is not measured | ⚠️ Same. **Not expected to close in the rebuild** — these routes need the ELSER/E5 inference pipelines loaded and quality measured. Treat as unproven until it is |
+| Area | Evidence and limits |
+|---|---|
+| **EKS verification** | Reported `42 passed, 0 failed, 3 skipped` on 14 Dec 2026. Skipped checks are not passes; this does not establish every feature below. |
+| **Minikube verification** | Separate reported result: `43 passed, 0 failed, 2 skipped`. Do not combine it with the EKS totals. |
+| **Infrastructure and nodes** | Historical captures show two EC2 workers running and two Kubernetes nodes Ready. A verified EKS console screenshot showing cluster Active and Kubernetes 1.35 is **evidence needed**. |
+| **Terraform lifecycle** | A historical destroy screenshot reports `79 destroyed`. The available apply screenshot does not show a final `79 created` summary; that capture is **evidence needed**. One apply would not establish reproducibility. |
+| **Application and search** | The reported verifier result is bounded by its checks and skips. An HTTP 200 response does not establish search relevance; semantic, hybrid and reranked result quality need evaluation. |
+| **Ingress and alert delivery on EKS** | End-to-end ALB routing and alert delivery remain unverified by the available evidence. A Mailtrap sandbox delivery is not proof of delivery to a real mailbox. |
+| **Backup / restore** | Snapshot and S3 repository procedures are implemented; an end-to-end restore rehearsal remains outstanding. |
+| **Monitoring and GitOps** | Historical Grafana and Prometheus captures do not independently establish EKS attribution or current health. The older Argo CD failure snapshot must not be presented as a current status. |
 
-Cells marked **expected to close in the rebuild** name the reason, not a promise: each one says *why* it should change and *what evidence* would change it. A row that has no such marker will not move when the cluster is rebuilt — ALB routing, backup restore and advanced search are excluded on purpose, because none of them is exercised by bringing the application up.
+**Teardown boundary:** `79 destroyed` is Terraform's reported count for that
+run, not proof that every account-level resource, persistent volume, secret,
+bucket or other artifact is gone. Check the relevant AWS inventory independently
+and distinguish intentionally retained resources from unintended leftovers.
 
-**What has been torn down.** The EKS cluster no longer exists. It was built, proven as far as the table allows, and destroyed — `terraform destroy` removed all 79 resources, and teardown additionally checks the classic ELB, `elbv2` load balancers and non-`deleted` gateways that `terraform destroy` cannot see.
-
-**Known gaps, stated plainly.** EKS application tier unverified; no ALB traffic proven on EKS; `kubernetes/` Checkov runs as a hard gate but every remaining finding is suppressed at the resource with a written reason; no `*-sealedsecret.yaml` exists (Minikube uses plain Secrets from `bootstrap.sh`).
+**Other known gaps:** the Kubernetes Checkov gate contains resource-level
+suppressions; no `*-sealedsecret.yaml` exists, and the Minikube bootstrap creates
+Kubernetes Secrets. These are implementation facts, not proof of current state.
+See [the screenshot evidence audit](docs/decks/README.md) before reusing any
+image or generated deck.
 
 ## 📂 Project layout
 

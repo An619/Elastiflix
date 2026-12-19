@@ -424,7 +424,7 @@ Still to capture for the deck, all requiring the cluster:
 | What | Where | Note |
 |---|---|---|
 | **GitHub Actions, green** | a *successful* full run on `main`, all six gates ✓ and `docker-push` ✓ | Not a PR run and not a red run. The deck currently can only show a red one, because that is all that exists. |
-| **Docker Hub** | `an619/elastiflix-frontend` and `-backend`, Tags tab | Show two tags that are **40-char commit SHAs**. A `latest` tag is not evidence of immutable tagging. |
+| **Docker Hub** | `an619/elastiflix-frontend` and `-backend`, Tags tab | New publish runs use seven-character commit prefixes. Record the full source SHA and image digest from the workflow summary; tags are mutable and prefixes can collide. Older captures may show full SHA tags. |
 | **Argo CD** | Applications list, 6/6 `Healthy` + `Synced` | Prefer the fuller view over the cropped one. |
 | **Grafana** | a cluster dashboard, and one panel with a real series | |
 | **Kibana** | Discover over `filebeat-*`, a non-zero hit count | An empty Kibana view proves logging is configured, not that logs arrived. |

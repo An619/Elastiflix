@@ -36,7 +36,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 ### The flow, end to end
 
 1. **A developer pushes** to a branch / opens a PR. `devsecops.yml` fans out to parallel gates: code tests, Gitleaks, dependency audits, Hadolint, SonarCloud, Trivy, Checkov.
-2. **On merge to `main`** the same gates go green, then `docker-push` builds both images with `docker/build-push-action` and pushes them to Docker Hub tagged with the **commit SHA** (never `latest`).
+2. **On merge to `main`** the same gates go green, then `docker-push` builds both images with `docker/build-push-action` and pushes them to Docker Hub with the first **7 characters of the commit SHA** (never `latest`). Tags can collide or be moved; the image digest is the deployment identity.
 3. The pipeline has **read-only access to the repository** and cannot commit. It reports the digest of each published image (`an619/elastiflix-backend@sha256:…`) in the job summary; promotion is a **reviewed change** to the `image:` field in `kubernetes/application/`, per [ADR-0001](docs/adr/0001-gitops-pull-based-delivery.md) and [ADR-0002](docs/adr/0002-immutable-image-tags-git-sha.md).
 4. **Argo CD** (watching `HEAD` of this repo, automated sync + `selfHeal` + `prune`) detects the manifest diff and converges the cluster to it.
 5. **Argo Rollouts** releases the new frontend gradually: **10% → 25% → 50% → 100%**, each step gated by an AnalysisRun on request volume and 5xx ratio. A failed analysis aborts and returns traffic to the stable Service.
@@ -93,7 +93,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 | Tool | Used for | Why it's here |
 |---|---|---|
 | **Argo CD** | Continuous delivery | Watches `HEAD` (app-of-apps: `argocd-app/elk/infra/ingress/monitoring.yaml`); automated prune + self-heal — the cluster **pulls**, nothing is `kubectl apply`ed by hand |
-| **Docker Hub** (`an619/elastiflix-*`) | Image registry | Immutable SHA-tagged images; GitOps commits the tag bump |
+| **Docker Hub** (`an619/elastiflix-*`) | Image registry | Seven-character commit tags for convenience; reviewed GitOps promotion pins the digest |
 | **Sealed Secrets** | Encrypted secrets in git | Controller is installed by `bootstrap.sh`, but the tree currently carries **no** `*-sealedsecret.yaml`: Minikube credentials are created as plain Secrets by `bootstrap.sh`. See [Deployment status](#-deployment-status) |
 | **External Secrets Operator** | Cloud secrets sync | EKS: syncs AWS Secrets Manager → K8s Secrets via **IRSA** (no static AWS keys); IRSA role scoped to `secret:elastiflix/*` |
 | **GitHub Actions** | CI/CD engine | Reusable workflows fanned out by `devsecops.yml`; all third-party actions **pinned to commit SHAs** |

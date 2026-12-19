@@ -18,16 +18,17 @@ non-conforming snapshot name).
 | Component | State | Evidence |
 |---|---|---|
 | Elasticsearch snapshot/SLM tooling | **Delivered on this branch** — was absent from `main`, only on PR #32 | `git diff origin/main origin/arena-90ec80bf` lists `scripts/elasticsearch-snapshot.sh` as added; restored here as `scripts/elasticsearch-snapshot.sh` + mocked test |
-| Terraform state bucket durability | **Partially configured** — `encrypt = true` and a DynamoDB lock table, but no versioning/PITR proven | `terraform/backend.tf` |
+| Terraform state bucket durability | **Unverified** — actual encryption, versioning and locking depend on the selected backend and AWS configuration | `terraform/backend.tf` and operator-supplied backend configuration |
 | MinIO | **Removed** — was demo-only with placeholder credentials and never a backup target | deleted in #58 |
 | Velero | **Absent, and no longer claimed** — `README.md` used to mention it; this branch removed that claim (see `docs/audit/repository-architecture.md` finding A5). No manifests, no namespace | `grep -rn velero` returns only audit documents |
 | Restore ever tested | **No** | no snapshot has been taken |
 
-`terraform/backend-bootstrap.tf` (added in this branch) closes the state-bucket
-gap with versioning, SSE-KMS, public-access blocks and DynamoDB PITR. It does
-**not** create the bucket, because the bucket must exist before `terraform init`,
-and creating it there would be a chicken-and-egg dependency. It must be
-`terraform import`ed against the existing bucket and table.
+The former `terraform/backend-bootstrap.tf` was accidentally part of the EKS
+root, not a separate backend-management root. Its historical configuration is
+preserved as inactive `docs/examples/state-backend-hardening.tf.txt`; it is not
+apply-ready and does not prove backend durability is configured. Existing states
+that contain those resources require a reviewed independent-state migration;
+see `docs/runbooks/eks-day.md` before planning or applying.
 
 ## Recovery objectives — proposals, not commitments
 
@@ -165,5 +166,5 @@ AWS production credential locally.
 - Enable the SLM policy, monitor its success and freshness, and complete a timed
   restore drill.
 - Decide whether a second-region copy is required, and fund it.
-- Import the existing state bucket and lock table into
-  `terraform/backend-bootstrap.tf` and review the plan before applying.
+- Design and review independent state-backend management, including recovery
+  and any required imports; do not manage the EKS backend from its own root.

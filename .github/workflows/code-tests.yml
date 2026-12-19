@@ -39,6 +39,8 @@ jobs:
               run: python3 -m unittest data-loader.test_deck_safety -v
             - name: Test Docker image tag generation
               run: python3 -m unittest data-loader.test_image_tag -v
+            - name: Test EKS state backend isolation
+              run: python3 -m unittest data-loader.test_eks_backend_isolation -v
             - name: Test the Elasticsearch snapshot client against a mocked API
               run: bash scripts/test-elasticsearch-snapshot.sh
 

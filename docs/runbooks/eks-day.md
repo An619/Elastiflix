@@ -236,7 +236,22 @@ aws s3api put-public-access-block --bucket elastiflix-terraform-state-an619 \
 
 ✅ No output means success. `put-bucket-versioning` on an already-versioned bucket is a no-op, so all three are safe to re-run.
 
-⚠️ **Hold on to `terraform/backend-bootstrap.tf`.** It declares the same bucket and table with a customer-managed KMS key, PITR and access controls. That is deliberately a separate, reviewed change — it expects to `terraform import` the existing resources. The commands above are the fast path; that file is the durable one.
+⚠️ **The EKS root does not manage its own state bucket, KMS key, or lock table.**
+The former `terraform/backend-bootstrap.tf` was in fact part of the EKS root,
+despite older documentation calling it separate. It has been removed from that
+root; `docs/examples/state-backend-hardening.tf.txt` is an inactive historical
+reference, **not** an apply-ready configuration. Manage backend durability only
+through a separately designed, reviewed state and migration procedure.
+
+**Existing deployments:** Before upgrading this configuration, back up the state
+securely and inspect `terraform state list`. If it includes backend-related
+resources such as `aws_kms_key.terraform_state`, `aws_s3_bucket_versioning.terraform_state`,
+or `aws_dynamodb_table.terraform_locks`, **stop**: removing their declarations
+can make Terraform plan to destroy them. Do not apply or destroy that plan.
+Arrange a reviewed migration/import into independent state, including KMS key
+and state-bucket recovery, before continuing. Never blindly remove a state entry
+or delete an encryption key. An empty/new state does not need this migration.
+Discard any saved plan made before this change and create a fresh plan.
 
 #### Step 3 — the lock table, or S3-native locking
 
@@ -261,7 +276,7 @@ use_lockfile = true
 
 Then skip the DynamoDB command entirely. `use_lockfile` is stable from Terraform 1.10; older clients reject it.
 
-**Which to choose:** `use_lockfile` if your Terraform is 1.10 or newer (yours is 1.16), because it is one less resource to create and one less thing to pay for. **DynamoDB** if you want to match `backend-bootstrap.tf` exactly or another machine on this project runs Terraform older than 1.10.
+**Which to choose:** `use_lockfile` if your Terraform is 1.10 or newer (yours is 1.16), because it is one less resource to create and one less thing to pay for. **DynamoDB** only if the table is separately managed and another machine on this project runs Terraform older than 1.10.
 
 ⚠️ **The deprecation warning is not an error.** `init` reaches the backend, then stops at the missing bucket — that message is about the *bucket*, not the warning. Fix the bucket and the warning remains, harmlessly, if you keep Option A.
 

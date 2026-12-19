@@ -1,19 +1,10 @@
-# Remote-state durability for the S3 bucket that backend.tf points at.
-#
-# This root deliberately does NOT create the bucket: the bucket's name is a
-# prerequisite for `terraform init`, so it must exist before this configuration
-# can run, and creating it here would create a chicken-and-egg dependency. It
-# documents and enforces the properties a state bucket needs.
-#
-# Usage (operator, reviewed change):
-#   terraform import aws_s3_bucket.terraform_state elastiflix-terraform-state-an619
-#   terraform import aws_dynamodb_table.terraform_locks terraform-locks
-#   terraform plan   # must show only versioning/PITR/encryption/access changes
-#
-# These are same-region controls, not a regional failover design.
-# The key is created here so encryption is customer-managed and reviewable; if
-# key rotation or deletion policy must be centrally controlled, import an
-# existing key instead of creating one.
+# INACTIVE HISTORICAL REFERENCE ONLY — NOT A READY-TO-APPLY CONFIGURATION.
+# This file was removed from the EKS root because it managed the state backend
+# from the same state as disposable cluster infrastructure. Do not rename it to
+# .tf or apply it. It refers to variables and a data source from the former root.
+# Before managing existing backend resources, design an independent state and a
+# reviewed import/migration and recovery procedure. See docs/runbooks/eks-day.md.
+# S3-native locking does not require a DynamoDB table.
 
 variable "state_bucket_name" {
   description = "Existing S3 bucket that backend.tf configures as the Terraform state store."

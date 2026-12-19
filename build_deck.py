@@ -5,6 +5,20 @@ Nothing here is published. Output: docs/decks/elastiflix-deck.pptx
 """
 from __future__ import annotations
 
+
+def _require_evidence_review():
+    """Fail closed until every image, caption, note and redaction is reviewed."""
+    raise SystemExit(
+        "Deck generation is disabled: the legacy deck contains mismatched "
+        "captions and potentially unredacted screenshots. See "
+        "docs/decks/README.md; review and correct the builder before use."
+    )
+
+
+# Fail before loading optional dependencies or touching any output file.
+if __name__ == "__main__":
+    _require_evidence_review()
+
 import os
 from pathlib import Path
 
@@ -135,6 +149,7 @@ def content_slide(prs, n, total, title, body, note, kicker=None, size=15.5):
 
 
 def build():
+    _require_evidence_review()
     prs = Presentation()
     prs.slide_width, prs.slide_height = W, H
     total = 20

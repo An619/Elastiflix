@@ -35,6 +35,8 @@ jobs:
             - name: Test the deployment verifier
               run: |
                   python3 -m unittest data-loader.test_verify_deployment -v
+            - name: Test the deck evidence safety guard
+              run: python3 -m unittest data-loader.test_deck_safety -v
             - name: Test the Elasticsearch snapshot client against a mocked API
               run: bash scripts/test-elasticsearch-snapshot.sh
 

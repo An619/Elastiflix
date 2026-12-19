@@ -8,7 +8,7 @@ RUN npm ci
 
 COPY . .
 
-USER node
+USER 1000
 
 EXPOSE 17700
 

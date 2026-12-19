@@ -10,20 +10,6 @@ jobs:
               run: |
                   [ "$(docker run --rm --entrypoint id node:22-alpine -u node)" = 1000 ]
                   [ "$(docker run --rm --entrypoint id nginxinc/nginx-unprivileged:1.27-alpine -u nginx)" = 101 ]
-            # Diagnostic preflight: annotate each finding so failures are reviewable.
-            - name: Diagnose Hadolint 2.15.1
-              run: |
-                  result=0
-                  for file in frontend/Dockerfile.prod backend/Dockerfile.prod frontend/Dockerfile backend/Dockerfile; do
-                    output=$(docker run --rm -i --entrypoint hadolint ghcr.io/hadolint/hadolint:v2.15.1-debian@sha256:9a3944b7fddcb947d1ffd90829ac1a6e5c30479223358f249d8b96c7d0019e27 - < "$file" 2>&1) || result=1
-                    while IFS= read -r line; do
-                      if [ -n "$line" ]; then
-                        line=${line//'%'/'%25'}
-                        echo "::error file=$file::$line"
-                      fi
-                    done <<< "$output"
-                  done
-                  exit "$result"
             - name: Lint Frontend Dockerfile
               uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
               with:

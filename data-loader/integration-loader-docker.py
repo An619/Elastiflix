@@ -36,6 +36,11 @@ def require_local_docker():
         raise RuntimeError("Only local Unix socket or Windows named-pipe Docker contexts are supported.")
 
 
+def test_network_command(suffix, network_name):
+    return ["docker", "network", "create", "--driver", "bridge", "--label",
+            "elastiflix.disposable-loader-test=" + suffix, network_name]
+
+
 def http_json(url, method="GET", data=None):
     body = None if data is None else json.dumps(data).encode("utf-8")
     request = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
@@ -91,10 +96,11 @@ def main():
             venv.EnvBuilder(with_pip=True).create(envdir)
             python = envdir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             run([str(python), "-m", "pip", "install", "-r", str(ROOT / "pip-requirements.txt")], timeout=600)
-            print("Creating a dedicated isolated Docker network...", flush=True)
-            network = run(["docker", "network", "create", "--internal", "--label",
-                           "elastiflix.disposable-loader-test=" + suffix, network_name],
-                          capture_output=True, timeout=30)
+            # Docker cannot publish ports for a container attached only to an
+            # internal network on some engines. This dedicated normal bridge
+            # permits outbound traffic; no real data or credentials are used.
+            print("Creating a dedicated Docker bridge network...", flush=True)
+            network = run(test_network_command(suffix, network_name), capture_output=True, timeout=30)
             network_id = network.stdout.strip()
             if len(network_id) != 64 or any(c not in "0123456789abcdef" for c in network_id):
                 network_id = None

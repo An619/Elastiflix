@@ -25,6 +25,13 @@ class DockerSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Only local"):
                 harness.require_local_docker()
 
+    def test_test_network_is_dedicated_bridge_not_internal(self):
+        command = harness.test_network_command("abc123", "elastiflix-loader-test-abc123")
+        self.assertEqual(command[:5], ["docker", "network", "create", "--driver", "bridge"])
+        self.assertNotIn("--internal", command)
+        self.assertEqual(command[-1], "elastiflix-loader-test-abc123")
+        self.assertIn("elastiflix.disposable-loader-test=abc123", command)
+
     def test_requires_one_valid_ipv4_loopback_binding(self):
         self.assertEqual(harness.loopback_port([{"HostIp": "127.0.0.1", "HostPort": "49152"}]), 49152)
         for bindings in (None, [], [{"HostIp": "0.0.0.0", "HostPort": "49152"}],

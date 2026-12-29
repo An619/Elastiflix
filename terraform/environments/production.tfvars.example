@@ -4,7 +4,7 @@ cluster_name = "elastiflix"
 environment  = "production"
 
 # production uses one NAT gateway per AZ (single_nat_gateway = false).
-cluster_version = "1.30"
+cluster_version = "1.36"
 
 # Prefer leaving this empty and administering through the SSM bastion. An
 # explicit /32-scoped CIDR is required if public access is genuinely needed.

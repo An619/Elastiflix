@@ -1,5 +1,7 @@
 # EKS day — build, prove, tear down
 
+> **Safety notice:** This historical demo runbook is not a current deployment, spending or teardown approval. Preserve the existing Terraform state bucket and all required data. Review the [Phase 0 baseline](../production-phase-0-operational-baseline.md) and obtain explicit approval before any mutating AWS, Kubernetes or Terraform action.
+
 **Purpose:** one page, one command per line, for the single session that builds
 the cluster, proves it works, and destroys it.
 
@@ -168,27 +170,22 @@ Edit `terraform/finops/demo.tfvars` — set `monthly_budget_amount_usd` and a re
 `alert_email_addresses`:
 
 ```hcl
-aws_region                 = "us-east-2"
+aws_region                 = "us-east-1" # AWS Budgets API signing region
 project_name               = "elastiflix"
 environment                = "demo"
-monthly_budget_amount_usd  = 20
+monthly_budget_amount_usd  = 50
 alert_email_addresses      = ["your-real-address@example.com"]
-alert_threshold_percentages = [25, 50, 75, 100]
+alert_threshold_percentages = [50, 80, 100]
 ```
 
-The FinOps root is a **separate state file** and has no S3 backend, so its `init` takes no backend config:
-
-```bash
-terraform -chdir=terraform/finops init
-terraform -chdir=terraform/finops apply -var-file=demo.tfvars
-```
-
-✅ **Expected:** `Apply complete` with the budget and eight notifications
-(`ACTUAL` and `FORECASTED` at each of four thresholds).
-
-⚠️ **Confirm the subscription email.** AWS sends a confirmation link to the
-address before any alert is delivered. Without clicking it you get no alerts at
-all, and the budget looks configured.
+The FinOps root has a separate local state file that may contain recipient
+addresses. Inspect existing budgets and protect the state; do not commit it.
+Review the exact account, recipients, thresholds, potential charges and plan
+before any action. No apply is authorized by this runbook. For the reviewed
+procedure see [FinOps cost controls](phase-7-finops-demo-cost-controls.md).
+Actual and forecast notifications at 50%, 80% and 100% are proposed; at a $50
+limit these correspond to $25, $40 and $50. Email delivery must be separately
+tested, and AWS Budgets does not cap spending.
 
 ---
 
@@ -196,7 +193,7 @@ all, and the budget looks configured.
 
 ### 1.1 State backend — create the bucket first
 
-**The bucket must exist before `terraform init`.** `init` lists the bucket to find existing workspaces, so a missing bucket fails immediately with:
+**Do not create or change a state bucket without an approved state plan.** The owner already reports an existing Terraform state bucket that must be preserved. For a separately approved new backend, the bucket must exist before `terraform init`. `init` lists the bucket to find existing workspaces, so a missing bucket fails immediately with:
 
 ```
 Error: Failed to get existing workspaces: S3 bucket "..." does not exist.
@@ -808,191 +805,45 @@ disappear. If you need a live patch to survive long enough to observe, set
 
 ---
 
-## 7. Teardown — **do not close the laptop before this**
+## 7. Teardown — separate authorization and data safety required
 
-**Run these in order.** `terraform destroy` removes what Terraform created. It
-does **not** remove what Kubernetes created after Terraform finished, and the ALB
-is the expensive one: ~**$0.023/hour plus LCU charges** for as long as it exists.
-It survives the cluster that owns it, and every later `terraform apply` fails with
-**"Duplicate load balancer"**.
+**Stop before deleting or changing resources.** This historical demo runbook is
+not a teardown authorization. Confirm the account, environment and owner; review
+an explicit plan, a successful post-catalog-verification snapshot, restore
+evidence, retained event archive and Terraform state. If any required backup or
+inventory is unknown or failed, do not proceed. A `reclaimPolicy: Delete` setting can
+permanently remove the backing EBS volume when a PVC is deleted. Never delete
+PVCs, ingresses, services, state, backups or volumes in bulk to save cost.
 
-### 7.1 Load balancers first
+### 7.1 Load balancers and 7.1b persistent data
 
-Two **different** load balancers have to go, and deleting one does not delete the
-other. Miss the second and it keeps billing after the cluster is gone.
+Inventory the specific environment's ingress, LoadBalancer services, ELB/ALB,
+PVCs, PVs, reclaim policies, volumes and owners using read-only tools. Do not
+assume resources from another namespace or application are disposable. Design
+exact resource-scoped actions and dependencies while controllers are still
+available, then obtain the owner's separate approval. Preserve required movie
+snapshots, the 30-day event archive and the existing Terraform state.
 
-**(a) The ALBs**, which the AWS Load Balancer Controller created from Ingress
-objects:
+### 7.2 Cluster removal
 
-```bash
-kubectl delete ingress --all -A
-aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
-```
+A reviewed, environment-specific plan must identify exactly what Terraform and
+Kubernetes will change and how data is protected. A planned destroy or change
+can be expensive or destructive; do not apply it based solely on this document.
 
-✅ **Expected:** empty.
+### 7.3 Verify after an authorized change
 
-**(b) The classic ELB**, which is a different service and does **not** appear in
-`elbv2`. The ingress-nginx chart ships `controller.service.type: LoadBalancer`
-by default, so on EKS the cloud provider gives the controller its own classic
-ELB:
+Use read-only inventory to confirm only the intended billable resources were
+removed and required data remains protected. Check EKS, both classic and v2
+load balancers, NAT gateways, IPs, volumes in all states, snapshots, logs and
+state. API errors and inaccessible regions mean unknown, not empty. Inspect
+owners before any additional action; never automatically delete orphan-looking
+volumes or retained data. Billing can lag.
 
-```bash
-kubectl get svc -A --field-selector spec.type=LoadBalancer
-```
+### 7.4 Resources retained intentionally
 
-**This step used to say "Expected: `No resources found.`" and that was wrong.**
-On 2026-12-13 it returned:
-
-```
-NAMESPACE       NAME                       TYPE           EXTERNAL-IP
-ingress-nginx   ingress-nginx-controller   LoadBalancer   a252331316b9b42e08549fddd0a2d585-1167081042.us-east-2.elb.amazonaws.com
-```
-
-`kubectl delete ingress` removes Ingress objects, not a Service's load balancer.
-Patch it down to ClusterIP and the ELB is released:
-
-```bash
-kubectl -n ingress-nginx patch svc ingress-nginx-controller --type=merge \
-  -p '{"spec":{"type":"ClusterIP"}}'
-aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
-```
-
-✅ **Expected:** empty. **`elb`, not `elbv2`** - a classic ELB is invisible to
-`elbv2 describe-load-balancers`, so checking only `elbv2` reports "clean" while
-one is still billing.
-
-`scripts/bootstrap-eks.sh` now installs the controller with
-`--set controller.service.type=ClusterIP`, so a cluster built from current `main`
-has no classic ELB to clean up. This section still applies to any cluster built
-before that change.
-
-⏱ Wait ~2 minutes after the patch. The controller reconciles before the ELB
-actually disappears.
-
-✅ **Do not proceed until both `elb` and `elbv2` return empty.**
-
-### 7.1b Then the PersistentVolumeClaims
-
-**This step is not optional, and its absence cost three orphaned volumes.**
-
-`kubernetes/aws/storageclass.yaml` sets `reclaimPolicy: Delete` and says so:
-
-> *"`Retain` would keep the EBS volume after its claim is deleted… **Delete** takes the volume with the claim."*
-
-That is true, and it is still not enough. The reclaim policy is enforced by the
-**EBS CSI controller**, which acts only when a PersistentVolumeClaim is *deleted*.
-`terraform destroy` does not delete PVCs — it deletes the node group and then the
-VPC, so the controller is gone before any claim is reaped. On 2026-12-14 the
-destroy reported all 79 resources removed, `elbv2` and the NAT gateways both
-returned `[]`, and three volumes were still sitting in the account:
-
-```
-vol-0f1c76d111467617c   2 GiB   elasticsearch
-vol-012bcc809509666ff   1 GiB   rabbitmq
-vol-0d358ef27100bad93   1 GiB   redis
-```
-
-A reclaim policy is a promise made by a running controller. Kill the controller
-first and the promise is never called in.
-
-```bash
-kubectl get pvc -A
-kubectl delete pvc --all -A
-```
-
-⏱ Wait until `kubectl get pv` is empty — a moment, not a minute, while the
-controller and nodes are still alive. If a PVC is stuck `Terminating`, it is
-still attached to a running pod: delete the consuming StatefulSet first, then the
-claim.
-
-✅ **Expected:** `kubectl get pvc -A` and `kubectl get pv` both empty.
-
-⚠️ **Do this while the cluster is up.** Once `terraform destroy` has run there is
-no controller left to honour `reclaimPolicy: Delete`, and the volumes must be
-deleted by hand — which §7.3 covers, but by then you have paid for the mistake
-and have to catch it yourself.
-
-### 7.2 Then the cluster
-
-```bash
-terraform -chdir=terraform destroy -var-file=dev.tfvars
-```
-
-⚠️ **No `-backend-config` needed here.** Once `init` has written the backend into `.terraform/`, later commands read it. If you are in a **fresh clone** or the `.terraform/` directory is gone, `destroy` will ask you to re-run `init` first — use the same command from §1.2:
-
-```bash
-terraform -chdir=terraform init -backend-config=environments/dev.backend.hcl
-```
-
-⏱ **~15–20 minutes.**
-
-✅ **Expected:** `Destroy complete! Resources: N destroyed.` — and `N` should equal
-the number the matching `apply` reported created.
-
-### 7.3 Prove it is gone
-
-Billing lags; the API does not.
-
-```bash
-aws eks list-clusters --query 'clusters' --output text
-aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
-aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName' --output text
-aws ec2 describe-volumes --query 'Volumes[].VolumeId' --output text
-```
-
-✅ **Expected:** all four empty.
-
-⚠️ **The EBS check used to be `--filters Name=status,Values=available`, and that
-filter cannot detect the failure it was written for.** `available` means
-*detached*. A volume still attached to a running instance - the actual
-post-`destroy` leak, because `terraform destroy` deletes the node group before
-its volumes are always released - is `in-use` and is excluded by that filter.
-
-Drop the filter and list every volume. A stray gp3 is **$0.08/GB-month** and
-invisible unless you look. Delete any you find:
-
-```bash
-aws ec2 delete-volume --volume-id <id>
-```
-
-The same wrong filter was in `docs/runbooks/eks-evidence-capture.md` and in
-`docs/runbooks/phase-validation-minikube-to-eks.md`.
-
-### 7.3a Prove it by ID, since the Tagging API lies for a while
-
-`aws resourcegroupstaggingapi get-resources` is **eventually consistent** - AWS
-documents a lag of 15 minutes to several hours - so straight after a destroy it
-still returns instances, volumes, ENIs and NAT gateways that no longer exist.
-Confirming each returned ID is the only way to tell lag from a real orphan:
-
-```bash
-aws ec2 describe-instances --instance-ids <id> \
-  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text
-aws ec2 describe-volumes --volume-ids <id> --query 'Volumes[].[VolumeId,State]' --output text
-aws ec2 describe-nat-gateways --nat-gateway-ids <id> --query 'NatGateways[].[NatGatewayId,State]' --output text
-```
-
-`terminated` / `deleted` / `InvalidVolume.NotFound` all mean **gone**.
-`running` / `in-use` / `available` means a real orphan that needs deleting by
-hand.
-
-### 7.4 What survives on purpose
-
-| Resource | Cost | Why it stays |
-|---|---|---|
-| Secrets Manager secrets (2) | ~$0.80/month | Recreated only when absent; deleting them rotates passwords |
-| S3 state bucket | pennies | Terraform needs it for the next apply |
-| DynamoDB lock table | pennies | same |
-| AWS Budget + notifications | free | the guard should outlive the cluster |
-
-```bash
-aws secretsmanager list-secrets --query 'SecretList[?starts_with(Name,`elastiflix/`)].Name' --output text
-```
-
-✅ **Expected:** `elastiflix/redis  elastiflix/rabbitmq`. **These are meant to be
-there.**
-
----
+State, backups, events and other required data may continue to incur charges.
+Measure and include these in the $50/month budget rather than deleting them
+without approval. The account-wide budget and its separate state can also persist.
 
 ## 8. If something fails, check these first
 

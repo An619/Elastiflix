@@ -1,10 +1,9 @@
 # Phase 7 — Demo FinOps and cost controls
 
-## Operating model: Minikube by default, AWS on purpose
+## Operating model: on-demand AWS, protected data
 
-Day-to-day iteration belongs on Minikube, which costs nothing beyond electricity.
-Use AWS for short, planned integration tests and the live demo, then tear the
-environment down. **Nothing in this repository makes a running AWS environment
+Use AWS for explicitly approved, short, planned integration tests and demos.
+Teardown requires a reviewed, data-safe plan and separate owner approval. **Nothing in this repository makes a running AWS environment
 cheap**: an EKS control plane, managed node group, NAT gateway, bastion, ALB, EBS
 volumes and retained logs bill continuously while the application is idle.
 
@@ -24,8 +23,7 @@ credits can expire and are not the same as cash.
 | Savings Plans / Reserved Instances / Spot | **Not used** | deliberately out of scope |
 | Spend caps that stop usage | **Impossible with Budgets** | alerts only |
 
-A budget alert is a notification, not a guardrail. AWS Budgets cannot stop or
-throttle spending; only deleting resources does that.
+A budget alert is a notification, not a guardrail. AWS Budgets cannot stop or throttle spending. Some resources continue billing even after a cluster stops; inspect them and use an approved, data-safe plan.
 
 ## Applying the budget root (operator, reviewed change)
 
@@ -57,7 +55,7 @@ amount, or any unexpected action. Apply only after explicit owner approval:
 terraform -chdir=terraform/finops apply finops.tfplan
 ```
 
-A successful apply proves the budget exists. It does **not** prove email
+The proposed defaults are 50%, 80% and 100% of the selected monthly limit for actual and forecasted costs (for $50: $25, $40 and $50). They are not a spending cap. A successful apply proves the budget exists. It does **not** prove email
 delivery, and it does not cap spend. Verify delivery in Billing and Cost
 Management, and expect notifications to lag real usage.
 
@@ -82,19 +80,12 @@ commit it. One operator at a time.
 
 **Before `terraform destroy`**
 
-- [ ] `kubectl delete pvc --all -A`, and wait for `kubectl get pv` to be empty.
-      `reclaimPolicy: Delete` is honoured by the EBS CSI controller, which only
-      acts when a claim is deleted. `terraform destroy` never deletes a claim, so
-      it removes the controller first and the policy is never called in. Three
-      volumes leaked exactly this way on 2026-12-14 while the destroy reported
-      all 79 resources gone. See `eks-day.md` §7.1b.
+- [ ] Stop: inventory each PVC/PV, its reclaim policy, data owner, backups and restore evidence. Do not delete PVCs or volumes in bulk. `reclaimPolicy: Delete` can destroy the underlying data. Obtain a specific, separately approved teardown plan before any deletion; preserve the required snapshots, events and Terraform state.
 
 **After**
 
 - [ ] Workloads removed via the reviewed teardown, not by `kubectl delete` alone.
-- [ ] Verified gone: EKS cluster, managed node group, NAT gateway, bastion,
-      ALB/NLB, EBS volumes and snapshots, Elastic IPs, retained CloudWatch logs,
-      S3 snapshot objects and Terraform state objects as appropriate.
+- [ ] Verify the disposition of the specifically approved EKS, node, NAT, load balancer, IP and volume resources, without assuming unrelated resources should be gone. Confirm required snapshots, events, logs and Terraform state remain protected; never delete them merely to reduce cost.
 - [ ] Final spend recorded against the session.
 
 ## What teardown actually requires

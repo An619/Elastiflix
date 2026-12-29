@@ -1,0 +1,34 @@
+"""Offline static checks; do not validate Terraform or contact AWS/Kubernetes."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class AlertSafetyBaselineTests(unittest.TestCase):
+    def test_budget_examples_and_defaults_match_planning_thresholds(self):
+        variables = (ROOT / "terraform/finops/variables.tf").read_text()
+        example = (ROOT / "terraform/finops/demo.tfvars.example").read_text()
+        block = variables.split('variable "alert_threshold_percentages" {', 1)[1]
+        self.assertRegex(block, r"default\s*=\s*\[50,\s*80,\s*100\]")
+        self.assertRegex(example, r"alert_threshold_percentages\s*=\s*\[50,\s*80,\s*100\]")
+        budget = (ROOT / "terraform/finops/main.tf").read_text()
+        self.assertIn('["ACTUAL", "FORECASTED"]', budget)
+        self.assertNotRegex(budget, r"(?m)^\s*cost_filter\s*[{=]")
+        self.assertIn('sensitive   = true', variables)
+        # 50%, 80% and 100% of a $50 monthly target.
+        self.assertEqual([50 * pct / 100 for pct in (50, 80, 100)], [25, 40, 50])
+
+    def test_teardown_runbooks_do_not_instruct_bulk_or_unreviewed_volume_deletion(self):
+        for name in ("eks-day.md", "phase-7-finops-demo-cost-controls.md"):
+            text = (ROOT / "docs/runbooks" / name).read_text()
+            with self.subTest(name=name):
+                self.assertNotRegex(text, r"kubectl\s+delete\s+pvc\s+--all\s+-A")
+                self.assertNotRegex(text, r"aws\s+ec2\s+delete-volume")
+                self.assertRegex(text.lower(), r"approved|approval|authorization")
+                self.assertIn("reclaimPolicy: Delete", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

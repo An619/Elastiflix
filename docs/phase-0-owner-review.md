@@ -29,3 +29,27 @@ These are proposed controls and acceptance tests, not claims of implementation. 
 ## Current decision and exit review
 
 See the [decision and exit review](phase-0-decision-and-exit-review.md) for the proposed 10-visitor load protocol, budget scenarios, conservative privacy classification and unresolved evidence/sign-off. Planning defaults are not AWS spending authorization or acceptance of residual risk.
+
+### Billing evidence received
+
+The owner supplied an AWS estimated bill screenshot showing **USD 0.00** and **Pending** for December 1–31, 2026. Confirm the intended billing period and review service/region details and credits separately; the screenshot does not prove that other regions or retained resources are empty or that future activity is free.
+
+### Elasticsearch security decision
+
+The owner agreed to the proposed approach for the public demo: keep Elasticsearch private and enable authentication and TLS. This is a design decision only, not proof the controls exist, a threat-model sign-off, deployment permission, or spending approval. Existing repository manifests disable Elasticsearch security and TLS; all clients, certificate handling, authorization and network paths need a reviewed implementation and positive/negative tests before public exposure.
+
+### Alert notification preference
+
+The owner prefers email notifications. No address was collected, and no AWS notification, alarm, budget or subscription was created. Alert ownership, delivery confirmation, response while the owner is unavailable, and associated costs remain to be designed and tested; email notifications do not cap AWS spending or eliminate outages.
+
+### Owner report: budget validated
+
+The owner reported that the budget is validated. The message did not specify whether that means the $50 target, Terraform configuration/plan, an existing AWS Budget, alert thresholds or email delivery. Do not infer deployment, tested notifications, current credit eligibility, a spending cap, or authorization to create/change anything from that report. Confirm the nature of the validation when evidence is available.
+
+### Additional Ohio inventory
+
+The owner reports `us-east-2` counts of 0 classic load balancers, 0 CloudWatch log groups and 2 Secrets Manager secrets. These are point-in-time owner reports; do not request secret values or delete/change either secret. Their use, configuration, recovery and costs remain unverified. The owner reports working only in Ohio; other regions were not scanned.
+
+### Owner agreement: risk plan
+
+The owner agreed to use the discussed Phase 0 risk plan: private authenticated TLS-protected Elasticsearch before public demonstration; fail-open search with planned durable event storage and loss monitoring; separate data/state protection and isolated recovery; monitoring and recovery for single-NAT/single-account failure domains; removal of raw search terms from new logs/events; and email notifications with retained-resource cost review. These are planning decisions, not evidence of implemented or tested controls. Risks remain open; this agreement is not blanket acceptance of residual risk, authorization for deployment/spending, or explicit Phase 0 sign-off. A no-loss/no-outage guarantee is not established.

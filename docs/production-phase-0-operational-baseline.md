@@ -135,3 +135,29 @@ The owner selected **10 concurrent visitors** as a starting load-test scenario, 
 The owner selected removing raw search terms from application logs and live RabbitMQ messages, and replacing the Top search terms panel with an aggregate operational panel. This extends the prior decision to exclude raw terms from future 30-day event archives. These changes are not deployed; existing messages and logs may still contain terms. The local replacement is searches by type; log retention, access, and historical-data handling need decisions. No deletion of existing data or AWS spending was authorized. See the [search-term privacy review](security/search-term-privacy-review.md).
 
 Local implementation update: term-free backend logging and queue messages, a strict prototype archive/dispatch event allowlist, and aggregate dashboard/pipeline changes have been prepared and tested offline. They are not deployed; prior statements about the existing deployment and 30-day archive remain applicable. Event format changes require consumer review. Historical data and AWS resources were not changed. See the [privacy review](security/search-term-privacy-review.md).
+
+### Owner-provided billing screenshot
+
+An owner-provided AWS estimated bill screenshot shows billing period **December 1–31, 2026**, bill status **Pending**, service provider Amazon Web Services India Private Limited, and estimated grand total **USD 0.00**. This is the amount displayed for that billing period, not an independently verified final bill, a complete resource inventory, proof of Free Tier eligibility, or a forecast. Confirm that this is the billing period intended for review; service/region breakdown and credits were not visible in the supplied screenshot. Pending charges can change, and the $50/month target is not a spending cap. No AWS changes were made.
+
+### Owner decision: Elasticsearch security
+
+The owner agreed that Elasticsearch should remain private with authentication and TLS enabled before a public demo. This is not implemented or verified and does not authorize AWS deployment or spending. The repository's existing Elasticsearch manifest disables security and TLS; client integration, certificate management, access controls and denied/allowed staging tests remain required.
+
+### Owner notification preference
+
+The owner prefers email for alerts. The address was not collected and delivery is unconfigured and untested. Define alert routing and response/fallback coverage, estimate cost and obtain separate approval before creating AWS alarms, budgets or notification subscriptions. Email does not cap spending.
+
+The owner subsequently reported that the budget is validated without specifying which budget checks were performed. The $50/month target is recorded, but an active AWS Budget, actual/forecast thresholds and successful email delivery remain unverified; budget alerts are not hard spending caps.
+
+### Additional Ohio read-only inventory
+
+The owner reports successful AWS CLI count queries in `us-east-2` showing **0 classic load balancers, 0 CloudWatch log groups and 2 Secrets Manager secrets**. These are user-reported point-in-time counts; secret names and values were not requested or inspected. Preserve both secrets. The counts do not establish whether secrets are in use, recovery/rotation status, encryption, access, or their charges. The owner states they deployed and worked only in Ohio; other regions have not been checked and are not proven empty. Review the billing detail and retained-resource costs without deleting or changing resources.
+
+### Owner agreement on Phase 0 risk plan
+
+The owner agreed to use the discussed risk plan with risks remaining open until their controls are implemented and tested. The plan covers private authenticated TLS-protected Elasticsearch, fail-open search and durable-event work, separate protected backups and state, recovery for single-NAT/single-account failure domains, search-term minimization, and email notifications/cost review. The agreement is not residual-risk acceptance, a guarantee, Phase 0 sign-off, or authorization to deploy or spend.
+
+### Offline test refresh
+
+The local branch passed 138 Python tests with the pinned script dependencies, 75 backend Node tests, the mocked snapshot shell tests, and the committed-dashboard consistency check. These tests do not run AWS, Kubernetes, Docker or Terraform. Elasticsearch authentication/TLS integration, real email delivery, production event retention and AWS restore are not established by these results. The inventory helper was restricted to Ohio after the owner requested Ohio-only checks; no other region is queried by that helper.

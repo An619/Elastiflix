@@ -13,4 +13,4 @@ environment  = "demo"
 # alert_email_addresses = ["your-approved-address@example.invalid"]
 
 # Both ACTUAL and FORECASTED alerts are raised at every configured threshold.
-alert_threshold_percentages = [25, 50, 75, 100]
+alert_threshold_percentages = [50, 80, 100]

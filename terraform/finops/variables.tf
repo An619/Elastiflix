@@ -50,7 +50,7 @@ variable "alert_email_addresses" {
 variable "alert_threshold_percentages" {
   description = "Distinct percentages of the monthly budget that trigger both actual-cost and forecasted-cost email notifications."
   type        = list(number)
-  default     = [25, 50, 75, 100]
+  default     = [50, 80, 100]
 
   validation {
     # Bracketed on purpose: Terraform parses a newline inside parentheses as the

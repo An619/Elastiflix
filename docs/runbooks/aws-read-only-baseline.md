@@ -42,3 +42,15 @@ If the region or account has other projects, use the AWS console or permitted re
 ## Still needed for a complete baseline
 
 The owner or authorized operator must separately identify staging/production clusters, exact versions and add-ons; roles and access boundaries; state backend and versioning/locking without exposing state contents; backup status and restore evidence; secrets/key identifiers without exposing values; S3 retention and versioning; budgets, spend and notification delivery; DNS, certificates, logs and alerts. Record resource ownership, region, collection date, limitations and evidence in a secure location. Inspect more than one region if resources may exist elsewhere. All commands above are listings; they do not test permissions, recovery, availability, event retention or security controls and are not a Terraform plan. No apply, teardown, migration or paid deployment is authorized by this runbook.
+
+## Optional: one-batch selected counts on Windows
+
+The separate `scripts/aws-read-only-inventory.py` uses AWS CLI v2 and the locally authenticated account. It prints the account number locally and requires typing `YES` before scanning; stop if the account is wrong. With AWS CLI v2 and Python 3 installed, from the repository root run:
+
+```powershell
+py -3 scripts/aws-read-only-inventory.py
+```
+
+It queries selected resource **counts in Ohio only** (`us-east-2`); it does not enumerate or query other regions or account-wide services. It prints no resource IDs, secrets, contents, or ARNs. It makes read-only API calls which may be logged and can incur API-related charges; check the account before running. It may take a few minutes and can be stopped with Ctrl+C. It never changes or deletes resources, never runs Terraform, and does not read state object contents. Do not send credentials, token values or state contents. The account ID is printed for local confirmation; sharing it is optional.
+
+`UNKNOWN`, an error or an interrupted run is not zero. This remains **partial**: it omits some billable services and resource types, disabled or inaccessible regions, ownership, actual charges, credits, data contents, security settings and recovery evidence. Continue to review Billing separately. Successful resource counts do not authorize teardown or prove a complete inventory. Existing Terraform state and backups must not be modified.

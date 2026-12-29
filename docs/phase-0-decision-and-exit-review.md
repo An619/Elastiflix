@@ -50,7 +50,7 @@ Use proposed actual/forecast budget notifications at $25, $40 and $50 only after
 | Exit item | State | Remaining action |
 |---|---|---|
 | Owner, account scope, basic product requirements, starting SLO/RTO and budget | Recorded | Review planning defaults and unresolved operational ownership. |
-| Threat model and data classification | Draft/discussed, not signed off | Owner reviews controls and open risks, including single account/NAT, event loss and operator availability. No residual risk has been accepted. |
+| Threat model and data classification | Owner agreed to the risk plan; risks remain open | Implement and test controls in later phases; record unresolved single-account/NAT, event-loss and operator-availability risks. The agreement is not residual-risk acceptance or Phase 0 sign-off. |
 | Measurable load and cost scenario | Draft protocol and labeled sensitivity examples | Review the protocol; obtain current regional pricing and complete account-wide cost inputs before paid work. Actual monthly run count is unknown. |
 | Existing environment inventory | Partial owner-reported `us-east-2` counts and one versioned state bucket | Complete read-only account/region and billing inventory without exposing secrets or state; preserve existing bucket. The [inventory runbook](runbooks/aws-read-only-baseline.md) lists safe starting checks. |
 | Release baseline | Not approved | Review local changes and tests, reconcile dependencies, commit only authorized files on this branch, and record the exact reviewed commit/configuration. No merge to main until all phases are complete. |

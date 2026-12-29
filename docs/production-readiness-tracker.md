@@ -4,7 +4,7 @@
 
 **Last reviewed:** 2026-11-27
 
-**Cost, alerts and production approval owner:** User; security and backup coverage unassigned
+**Owner:** User owns service, security review, operations/on-call, backups, AWS costs, alerts and production approval; coverage when unavailable remains to be defined.
 
 **Scope:** AWS deployment, application, dependencies, operations and release process.
 
@@ -34,15 +34,15 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 
 ## Phase 0 — Requirements, ownership and baseline
 
-- [ ] Identify service owner, security reviewer, operations/on-call owner and release approver.
+- [x] Identify service owner, security reviewer, operations/on-call owner and release approver: user. Backup coverage and escalation when unavailable still need a plan.
 - [ ] Decide whether the service is internet-facing or private, who may use it, whether user authentication is required, and what data it handles.
 - [ ] Agree supported regions, expected and peak traffic, latency and availability targets, backup retention, RPO and RTO. Record the cost budget and compliance requirements. Do not treat demo values as commitments.
 - [ ] Inventory the exact application and infrastructure release, environments, AWS account boundaries, existing resources and data flows. Establish a separate staging environment and access model.
-- [ ] Review the existing working-tree changes before starting implementation. The current branch HEAD and local `origin/main` differ; uncommitted changes exist. Do not overwrite or silently incorporate them. Record the exact base and release commit for each phase.
+- [ ] Review the local branch reconciliation and remaining working-tree changes before release. Local merge commit `570e65d3c50292977abf0febf61ec3386bcc8a30` incorporates published branch commit `35cf53d` and `main` `9cb2501`, but is not approved as a release. Record the exact release commit and inputs for each phase.
 - [ ] Decide whether Redis is purely a disposable cache and whether RabbitMQ search events are best-effort analytics or require durable delivery.
 - [ ] Write threat model, risk register, release criteria and approval process; record decisions in a reviewed ADR or this tracker.
 
-**Exit evidence:** approved requirements and threat model, named owners, release baseline, environment inventory, and measurable acceptance criteria.
+**Exit evidence:** approved requirements and threat model, named owners, release baseline, environment inventory, and measurable acceptance criteria. See the [operational targets, baseline and threat model](production-phase-0-operational-baseline.md) for owner-approved starting objectives and remaining verification.
 
 ## Phase 1 — Security, identity and network access
 
@@ -124,19 +124,19 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - **Availability and data:** User requests zero downtime and zero data loss, and clarified that movie data is also in the GitHub repository. The tracked `data-loader/movies/movies.json.gz` provides a source dataset; whether it matches any live index, including later updates and index configuration, is unverified. The loader deletes an existing target index before rebuilding it and must not be run against live data without a reviewed recovery plan. Treat availability/data-loss goals as unverified, not guarantees; a single AWS account remains a common failure domain. Scheduled shutdown means the service is unavailable between demo windows.
 - **Purpose and runtime:** This is a low-cost interview demonstration of production-style practices, not a continuously available production service. Run clusters only when needed, for at least three hours per run; the number and duration of runs per month are unspecified. Scheduled downtime between demonstrations is intentional. Zero downtime remains a goal whose scope during a demo must be clarified and cannot be guaranteed.
 - **AWS accounts and staging:** One AWS account is available; the user now chooses separate staging and production clusters for stronger isolation. Use separate environment state, identities, secrets and permissions; clusters need not run simultaneously unless required for a test. Shared account-level risks remain. No cluster or paid resources are approved by this choice alone.
-- **Ownership:** The user is the owner for AWS costs, alerts and production approval. Specific security and operations responsibilities, escalation and backup coverage remain to be defined.
+- **Ownership:** The user owns the service, security review, operations/on-call, backups, AWS costs, alerts and production approval. Escalation and coverage when unavailable remain to be defined.
 - **NAT:** User selected one NAT gateway per running cluster for minimum cost. This differs from the current Terraform production setting (three NATs). It is an explicit AZ/network failure dependency; design and approve the change before implementation and do not claim NAT high availability.
 - **Movie data:** User has no updated movie data and does not plan to update the GitHub dataset when movie data changes. Treat the checked-in dataset as the planned demo seed, not proof that it matches any live index or that no runtime writes exist. Review authoritative-source and recovery scope before teardown.
 - **RabbitMQ events:** Search events should be preserved for 30 days, including across planned cluster teardown and recreation. The owner requires searches to continue if event storage is unavailable. Use nonblocking buffering, retries, monitoring and safe teardown checks, but event loss remains possible until a durable write succeeds; zero loss cannot be guaranteed under arbitrary failures. The existing queue's 24-hour TTL and drop-head limit are insufficient. Define exact guarantees, secure retention and deletion; test durable off-cluster storage, backup and recovery.
 - **Recovery:** User agrees to test recovery. Actual recovery, zero-data-loss coverage and recovery times remain unverified; use an isolated environment and obtain approval before any resources or destructive operations.
-- **AWS plan and budget:** User reports a free-tier AWS account, but eligibility, credits, restrictions and remaining balances are unverified. The budget is not yet established. Do not assume zero cost or create paid resources without an estimate and explicit approval.
+- **AWS plan and budget:** User reports a free-tier AWS account, but eligibility, credits, restrictions and remaining balances are unverified. The user confirmed a $50 per month target covering all AWS resources across both environments, including retained storage. Do not assume zero cost or create paid resources without an estimate and explicit approval.
 
 ### Open
 
-1. What are the achievable availability SLO, recovery time/data-loss targets, peak concurrency, latency and monthly budget given scheduled shutdowns and the zero-downtime goal during operation?
+1. Verify the owner-approved starting availability and recovery objectives in staging, and decide peak concurrency and latency requirements given scheduled shutdowns.
 2. Beyond the movie dataset and 30-day RabbitMQ search events, what data must be preserved? Define event delivery guarantee, expiration semantics and recovery expectations.
 3. How much staging capacity is needed, and what approval procedure applies to paid changes? Monthly session counts are unknown; use a per-run estimate with at least three hours plus an adjustable monthly formula.
-4. Who covers security review, on-call response and escalation when the owner is unavailable?
+4. What is the escalation and backup coverage when the owner is unavailable?
 
 ## Change log
 
@@ -161,3 +161,5 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 | 2026-11-27 | Added isolated S3 adapter prototype and five additional offline tests alongside the archive contract. | 11 offline tests passed; not wired, not deployed, AWS behavior unverified |
 | 2026-11-27 | Added nonblocking bounded-buffer and injected-source replay prototypes with 12 additional offline tests. | 23 offline tests passed; in-memory only, no scheduler, durable checkpoints, deployment or real AWS/RabbitMQ validation |
 | 2026-11-27 | Set EKS default and production example to 1.36; checked HCL parsing and static regression tests. | No Terraform plan, live upgrade or compatibility verification performed |
+
+- The owner approved the availability and recovery targets as starting objectives; see [operational targets](production-phase-0-operational-baseline.md). They are untested, and this does not approve residual risks, AWS changes, spending or Phase 0 exit.

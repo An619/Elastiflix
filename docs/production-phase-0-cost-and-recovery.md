@@ -61,7 +61,7 @@ Use the table once for **each** three-hour session, adjusted for actual node/NAT
 1. Re-measure memory/CPU and disk needs for the actual application, EKS system components and monitoring; do not reduce capacity below a proven working configuration merely because visitor count is low.
 2. Compare one vs three NAT gateways and their AZ-failure / cross-AZ implications. A one-NAT demonstration must be described as a cost-saving tradeoff, not as full HA.
 3. Estimate and approve staging and production separately, including hours before readiness and during deletion. Account for public ingress, domains, security controls and retained state/backup costs.
-4. Create alerts and set resource limits where supported, and agree an owner-approved maximum. Confirm exact prices and plan via AWS Pricing Calculator; no action in AWS is authorized here.
+4. Create alerts and set resource limits where supported, and use the owner's $50/month total AWS budget target across both environments and retained storage. Confirm exact prices and plan via AWS Pricing Calculator; no action in AWS is authorized here.
 
 ## 2. Source-data inventory — read-only repository inspection
 

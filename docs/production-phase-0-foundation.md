@@ -4,11 +4,11 @@
 
 **Review date:** 2026-11-27
 
-**Cost, alerts and production approval owner:** User (name/contact not recorded).
+**Owner:** User owns service, security review, operations/on-call, backups, AWS costs, alerts and production approval (name/contact not recorded).
 
-**Security review, operational response and backup coverage:** To be assigned.
+**Security review, operational response and backups:** User. Coverage and escalation when the user is unavailable remain to be defined.
 
-**Related tracker:** [Production-readiness tracker](production-readiness-tracker.md).
+**Related tracker:** [Production-readiness tracker](production-readiness-tracker.md). See also [owner-approved starting operational targets, environment baseline and threat model](production-phase-0-operational-baseline.md).
 
 **Detailed estimate and recovery draft:** [Three-hour cost model and data recovery design](production-phase-0-cost-and-recovery.md).
 
@@ -23,17 +23,17 @@ This is a planning document, not permission to deploy, expose endpoints, change 
 | Scaling | Autoscaling required. | Define limits and test pod and underlying compute capacity scaling, including downstream capacity. Scaling to zero was not requested or agreed. |
 | Availability and data | User requests zero downtime and zero data loss, and clarified that movie data is also in GitHub. A tracked source dataset exists at `data-loader/movies/movies.json.gz`. | Live index parity, index-only changes and recovery are unverified. The loader deletes its target index before rebuilding; never run it against a live target without a reviewed plan. These are goals, not guarantees; the single account remains a common failure domain and scheduled shutdown means the service is unavailable between demo windows. |
 | Purpose and runtime | Interview demonstration of production-style practices, minimum cost; each cluster runs only when needed, for at least three hours per run. | Service is intentionally unavailable outside demo windows; this is not always-on production. Number of monthly runs and acceptable availability during operation are not specified. Actual billable time may include provisioning and deletion. |
-| AWS accounts and staging | One account available; user chooses separate staging and production clusters for stronger isolation. | Provision only when needed and avoid overlap unless testing requires it. Each cluster remains an account-level failure domain and incurs charges while it exists. Capacity and budget remain undecided. |
-| Ownership | User owns AWS costs, alerts and production approval. | Define alert response, escalation, security review and backup coverage; contact details are not recorded here. |
+| AWS accounts and staging | One account available; user chooses separate staging and production clusters for stronger isolation. | Provision only when needed and avoid overlap unless testing requires it. Each cluster remains an account-level failure domain and incurs charges while it exists. Capacity and session count remain undecided. |
+| Ownership | User owns service, security review, operations/on-call, backups, AWS costs, alerts and production approval. | Define alert response and escalation/coverage when unavailable; contact details are not recorded here. |
 | Network cost | One NAT gateway per cluster selected. | Lower cost but a single NAT/AZ dependency; differs from current three-NAT Terraform production configuration. Review and implement only in an approved later phase. |
 | Dataset | No updated movie data is available; user does not plan to update the GitHub dataset when movie data changes. | Use the checked-in version as the planned demo seed; whether a live index has changes not in Git remains unverified. |
 | Search events | RabbitMQ search events should be preserved for 30 days; search must continue during event-storage outages so the demo is not interrupted. | Nonblocking search can lose events before durable storage succeeds. The current 24-hour queue TTL and drop-head limit are insufficient; design buffering, degraded-status alerts, secure retention across teardown, recovery tests and explicit acceptance of residual loss risk. |
 | Recovery | User agrees to test recovery. | Plan an isolated drill; no recovery claim or paid/destructive action is approved yet. |
-| AWS plan and budget | User reports a Free Tier account; budget not established. | Check actual eligibility, credits and restrictions. Free Tier is not a guarantee of zero charges; obtain approval before billable changes. |
+| AWS plan and budget | User reports a Free Tier account and confirms a $50 monthly budget target for all AWS resources across staging and production, including retained storage. | Check actual eligibility, credits and restrictions. Free Tier is not a guarantee of zero charges; obtain approval before billable changes. |
 
 ## 2. Requirements and acceptance decisions
 
-Confirmed requirements are above. The following are **unapproved proposals**, not service commitments:
+Confirmed requirements are above. The availability and recovery starting objectives are owner-approved in the [operational baseline](production-phase-0-operational-baseline.md); the following historical discussion items remain unverified, and other proposals still require decisions:
 
 | Topic | Proposal for discussion | Decision / evidence needed |
 |---|---|---|
@@ -48,7 +48,7 @@ Confirmed requirements are above. The following are **unapproved proposals**, no
 
 ## 3. Current baseline — repository, not live AWS
 
-Review basis: working tree at branch HEAD `dffe74ea054103fa0afda93f3ca7694206db1154`; local `origin/main` was `9cb2501f495495479fde892e63359aaa3c777a36` when inspected. The working tree has pre-existing tracked and untracked changes. The proposed tracker and this document are also untracked at creation. This is **not** a clean commit-based release baseline; before implementation, reconcile existing changes and record a reviewed commit without overwriting unrelated work. The remote and AWS state have not been reverified for this phase.
+Historical review basis: working tree at branch HEAD `dffe74ea054103fa0afda93f3ca7694206db1154`; local `origin/main` was `9cb2501f495495479fde892e63359aaa3c777a36` when inspected. The working tree has pre-existing tracked and untracked changes. The proposed tracker and this document are also untracked at creation. This is **not** a clean commit-based release baseline; before implementation, reconcile existing changes and record a reviewed commit without overwriting unrelated work. The current reconciliation and its limitations are recorded in the [operational baseline](production-phase-0-operational-baseline.md); live AWS state has not been verified.
 
 | Area | Current repository evidence | Gap / uncertainty |
 |---|---|---|
@@ -110,7 +110,7 @@ Risk owners, residual risk ratings and acceptance must be added during review. N
 
 ## 6. Cost options and estimation worksheet
 
-There is no approved budget and no complete estimate yet. For orientation only, AWS lists a standard-support EKS cluster charge of **$0.10 per cluster-hour** on its [EKS pricing page](https://aws.amazon.com/eks/pricing/). A three-hour run for one cluster is therefore approximately **$0.30 for its control plane alone**, assuming three billable hours; provisioning and deletion may increase billable time. Monthly control-plane cost is approximately $0.10 × total cluster-hours across all runs, with no monthly run count assumed. As an always-on comparison only, 730 hours is about $73 for one cluster. Extended support and other options have different rates. Confirm current regional prices and support tier before a decision. These figures exclude compute, network, storage, tax, discounts and all other services; they are **not** the total bill or a spending commitment.
+The user set a $50 monthly budget target for all AWS resources across both environments, including retained storage; there is no complete estimate yet. For orientation only, AWS lists a standard-support EKS cluster charge of **$0.10 per cluster-hour** on its [EKS pricing page](https://aws.amazon.com/eks/pricing/). A three-hour run for one cluster is therefore approximately **$0.30 for its control plane alone**, assuming three billable hours; provisioning and deletion may increase billable time. Monthly control-plane cost is approximately $0.10 × total cluster-hours across all runs, with no monthly run count assumed. As an always-on comparison only, 730 hours is about $73 for one cluster. Extended support and other options have different rates. Confirm current regional prices and support tier before a decision. These figures exclude compute, network, storage, tax, discounts and all other services; they are **not** the total bill or a spending commitment.
 
 | Cost driver | Option A: two clusters | Option B: shared cluster | Inputs still needed |
 |---|---|---|---|
@@ -132,11 +132,11 @@ EKS charges for a cluster while its control plane exists; scaling worker nodes d
 
 - [x] Record the user's public access, anonymous search, daily visitor estimate, autoscaling and one-account constraints.
 - [x] Document candidate architecture, major trust boundaries, cost drivers and initial risks.
-- [x] Record the user's ownership of AWS costs, alerts and production approval; assign security review, operations response and backup coverage separately.
+- [x] Record the user's ownership of AWS costs, alerts, production approval, security review, operations response and backups; coverage when unavailable remains to be defined.
 - [x] Record the separate-cluster choice, on-demand interview-demo purpose and zero-downtime goal; clarify how availability applies during intentional shutdowns.
-- [ ] Agree peak demand, latency, a measurable achievable availability SLO, RPO/RTO and data classification/retention.
+- [ ] Confirm peak demand, latency and data classification/retention; test feasibility of the owner-approved starting availability and recovery objectives.
 - [ ] Confirm whether any live movie-index changes differ from the Git dataset; define authoritative data and event-delivery guarantees. The user requires search events to be preserved for 30 days.
-- [ ] Review separate-cluster isolation and approve a budget after reviewing itemized on-demand estimates.
+- [ ] Review separate-cluster isolation and confirm an itemized on-demand estimate fits the $50/month target.
 - [ ] Inventory actual AWS resources and record a clean, reviewed release baseline, without altering existing state.
 - [ ] Approve threat model, residual-risk ownership, implementation priorities and Phase 0 exit.
 

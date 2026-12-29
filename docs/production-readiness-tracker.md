@@ -23,7 +23,7 @@ This tracker is a plan, not a claim that controls are deployed or verified. Exis
 |---|---|---|---|---|
 | 0 | Agree production requirements and baseline | In progress | Product and operator decisions | [Foundation](production-phase-0-foundation.md); [cost and recovery draft](production-phase-0-cost-and-recovery.md); user owns cost, alerts and production approval |
 | 1 | Secure access, identity, secrets and traffic | Not started | Phase 0 decisions | Unassigned |
-| 2 | Protect data and prove recovery | In progress — event retention design/prototype only | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); no AWS restore test |
+| 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); no AWS restore test |
 | 3 | Remove critical single points of failure | Not started | Phase 0 objectives; Phase 2 recovery design | Unassigned |
 | 4 | Harden application and dependency failures | Not started | Phase 0; coordinate with Phases 1 and 3 | Unassigned |
 | 5 | Make infrastructure and delivery reproducible | Not started | Phase 0; coordinate with Phases 1–4 | Unassigned |
@@ -63,7 +63,7 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - [ ] Explicitly decide recovery for Redis, RabbitMQ events, observability data, secrets and Git configuration; document any deliberate data loss.
 - [ ] Run an isolated restore, validate data and application search results, measure achieved RPO/RTO, and document a repeatable drill and rollback/cutover procedure.
 
-**Exit evidence:** backup configuration, successful scheduled backup and alert test, restore log and measured recovery results accepted by the service owner. The existing `docs/security/phase-6-backup-disaster-recovery.md` describes tooling and a proposed procedure, not an active backup.
+**Exit evidence:** backup configuration, successful scheduled backup and alert test, restore log and measured recovery results accepted by the service owner. The [protected backup design](security/protected-backup-and-restore-design.md) and local synthetic drill are not AWS recovery evidence. The existing `docs/security/phase-6-backup-disaster-recovery.md` describes tooling and a proposed procedure, not an active backup.
 
 ## Phase 3 — Availability and capacity
 

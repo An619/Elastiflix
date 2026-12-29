@@ -63,7 +63,7 @@ spec:
         - name: frontend
           # Pinned to the git commit SHA (ADR-0002); see the backend manifest
           # for the digest-pinning limitation.
-          image: an619/elastiflix-frontend:248291491d5d75aa2a7f64eb6bd70714662534e0@sha256:97cc1c9e3d0fd237b7608f351b79655c4fc74194abde5fe86f88ab4fc2c4c0de
+          image: an619/elastiflix-frontend:cd0daf0@sha256:36e0b07b3fe4d6f51e31147dc81d50dd7a7a690ae20ddfabbb3c29d839c57bb4
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

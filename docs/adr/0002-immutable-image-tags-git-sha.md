@@ -1,31 +1,46 @@
-# ADR 0002: Immutable image tags bound to the git commit SHA
+# ADR 0002: Short commit tags and digest-pinned promotion
 
-- **Status:** Accepted
+- **Status:** Accepted; updated for seven-character publish tags
 - **Date:** 2026-11-25
 - **Deciders:** Project maintainer
 
 ## Context
 
-Kubernetes manifests referenced `:latest` (or floating tags) historically, which makes "what is running in prod?" unanswerable and rollbacks racy. Docker Hub tags are mutable by default.
+Floating deployment references make it difficult to determine what is running or
+roll back reliably. Docker Hub tags are mutable, including tags derived from Git
+commits. Seven hexadecimal characters are convenient to read but are not
+necessarily unique across the repository's history.
 
 ## Decision
 
-All Elastiflix images (`an619/elastiflix-frontend`, `an619/elastiflix-backend`) are tagged **exclusively with the full git commit SHA** (`${{ github.sha }}`):
+On eligible pushes to `main`, `.github/workflows/docker-push.yml` tags the
+frontend and backend images with the **first seven characters** of the full Git
+commit SHA, for example `an619/elastiflix-backend:0123456`. It reports that tag,
+the full source commit and the image digest in the workflow summary. Images also
+carry an SBOM, provenance and a cosign signature verified by the job.
 
-- `.github/workflows/docker-push.yml` builds and pushes `…:<sha>` on `push` to `main` only, with an SBOM, max-mode provenance, and a keyless cosign signature that the same job verifies.
-- The job **does not write back to `main`**. It reports the published digest in the step summary; promoting a digest-pinned reference (`image@sha256:…`) into the manifests is a reviewed commit.
-- Argo CD then delivers the referenced digest (ADR-0001). Image provenance == git provenance.
+The workflow does **not** modify the manifests. Promote an image using its
+`image@sha256:…` digest in a reviewed GitOps change; Argo CD then deploys that
+exact image (ADR-0001). The digest, not the short tag, is the authoritative
+artifact reference.
 
 ## Consequences
 
-- ✅ Every running pod is traceable to an exact commit (`kubectl get pod -o yaml | grep image:`).
-- ✅ Rollback is a revert; there is no mutable pointer to reason about.
-- ✅ The image that reaches main is pre-vetted: `docker-scans` builds from the same Dockerfile/context and Trivy-gates it before `docker-push` runs (both are required gates in `devsecops.yml`).
-- ⚠️ Manifests churn by one line per release; repo hygiene (`[skip ci]`) prevents loop triggers.
-- ⚠️ Digest pinning (`@sha256:`) would be stricter; tracked as future hardening (see `DEMO.md` — "What would you improve next?").
+- Short tags are easier to recognize, but may collide. A push can move an
+  existing tag, including when two full commits have the same seven-character
+  prefix. The workflow does not currently prevent tag overwrites or detect
+  collisions. Do not use the tag alone as a unique identity or for rollback.
+- Record the full commit and image digest from the workflow summary and verify
+  provenance when traceability is needed. A digest uniquely identifies the image
+  content; it does not itself assert which source commit built it.
+- Rebuilding a commit may produce a different digest, so promote the verified
+  digest for that particular build.
+- Docker Hub tags published by older runs are not renamed or deleted.
 
 ## Alternatives considered
 
-- **Semver release tags:** meaningful for libraries, wrong granularity for continuous delivery of an app.
-- **`latest`:** rejected outright — non-deterministic deploys, no rollback story.
-- **CI self-committing the tag bump:** used previously. Rejected because it bypassed review and required granting the workflow write access to `main`.
+- **Full commit SHA tags:** longer, but less prone to prefix collisions; these
+  still remain mutable registry tags and are not a substitute for digests.
+- **`latest`:** rejected as an ambiguous deployment reference.
+- **CI self-committing a tag bump:** rejected because it bypasses review and
+  requires granting the workflow write access to `main`.

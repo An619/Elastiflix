@@ -8,7 +8,8 @@ RUN npm ci
 
 COPY . .
 
-USER node
+# node in node:22-alpine (verified in CI).
+USER 1000
 
 EXPOSE 17700
 

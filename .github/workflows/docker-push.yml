@@ -58,6 +58,12 @@ jobs:
                   username: ${{ secrets.DOCKER_HUB_USER }}
                   password: ${{ secrets.DOCKER_HUB_PASSWORD }}
 
+            - name: Derive short image tag
+              id: image-tag
+              run: |
+                  tag=$(bash scripts/image-tag.sh "$GITHUB_SHA")
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
             - name: Build and push frontend
               id: push-frontend
               uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -65,7 +71,7 @@ jobs:
                   context: ./frontend
                   file: ./frontend/Dockerfile.prod
                   push: true
-                  tags: an619/elastiflix-frontend:${{ github.sha }}
+                  tags: an619/elastiflix-frontend:${{ steps.image-tag.outputs.tag }}
                   # Supply-chain evidence attached to the published image.
                   sbom: true
                   provenance: mode=max
@@ -77,7 +83,7 @@ jobs:
                   context: ./backend
                   file: ./backend/Dockerfile.prod
                   push: true
-                  tags: an619/elastiflix-backend:${{ github.sha }}
+                  tags: an619/elastiflix-backend:${{ steps.image-tag.outputs.tag }}
                   sbom: true
                   provenance: mode=max
 
@@ -124,16 +130,19 @@ jobs:
 
             - name: Report published image digests
               env:
+                  IMAGE_TAG: ${{ steps.image-tag.outputs.tag }}
                   FRONTEND_DIGEST: ${{ steps.push-frontend.outputs.digest }}
                   BACKEND_DIGEST: ${{ steps.push-backend.outputs.digest }}
               run: |
                   {
                     echo "## Published container images"
                     echo ""
-                    echo "Digest-pinned references to promote through a reviewed GitOps change:"
+                    echo "Source commit: \`${GITHUB_SHA}\`"
                     echo ""
-                    echo "- \`an619/elastiflix-frontend:${GITHUB_SHA}\` → \`an619/elastiflix-frontend@${FRONTEND_DIGEST}\`"
-                    echo "- \`an619/elastiflix-backend:${GITHUB_SHA}\` → \`an619/elastiflix-backend@${BACKEND_DIGEST}\`"
+                    echo "Seven-character tags are mutable and can collide; promote digest-pinned references through a reviewed GitOps change:"
+                    echo ""
+                    echo "- \`an619/elastiflix-frontend:${IMAGE_TAG}\` → \`an619/elastiflix-frontend@${FRONTEND_DIGEST}\`"
+                    echo "- \`an619/elastiflix-backend:${IMAGE_TAG}\` → \`an619/elastiflix-backend@${BACKEND_DIGEST}\`"
                     echo ""
                     echo "Both images carry an SBOM and max-mode provenance attestation and are signed with cosign."
                   } >> "$GITHUB_STEP_SUMMARY"

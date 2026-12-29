@@ -5,7 +5,7 @@ terraform {
   #   terraform init -backend-config=environments/dev.backend.hcl
   #
   # Creating the bucket/table is out of scope here on purpose - the bucket must
-  # exist before init can run. See terraform/backend-bootstrap.tf for the
-  # durability settings that root enforces on the existing resources.
+  # exist before init can run. Backend resources are managed separately from
+  # this disposable EKS root; see docs/runbooks/eks-day.md.
   backend "s3" {}
 }

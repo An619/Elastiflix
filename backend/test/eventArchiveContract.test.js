@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { archiveDelivery } from "../src/eventArchiveContract.js";
 
 const id = "c99c7991-a39f-4f37-bf0b-8b6e7c4ed0cf";
-const body = Buffer.from(JSON.stringify({ eventId: id, term: "movie" }));
+const body = Buffer.from(JSON.stringify({ eventId: id, schemaVersion: 1, count: 1, timestamp: "2026-01-01T00:00:00.000Z" }));
 
 // In-memory stand-in only: verifies orchestration, not AWS/RabbitMQ behavior.
 function fakeStore() {
@@ -50,7 +50,7 @@ test("same event ID with different bytes fails closed", async () => {
   const store = fakeStore();
   await archiveDelivery({ body, store, acknowledge: async () => {} });
   let acks = 0;
-  const altered = Buffer.from(JSON.stringify({ eventId: id, term: "other" }));
+  const altered = Buffer.from(JSON.stringify({ eventId: id, schemaVersion: 1, count: 2, timestamp: "2026-01-01T00:00:00.000Z" }));
   await assert.rejects(archiveDelivery({ body: altered, store, acknowledge: async () => { acks++; } }), /event ID conflict/);
   assert.equal(acks, 0);
   assert.deepEqual([...store.objects.values()][0].body, body);
@@ -70,4 +70,22 @@ test("rejects invalid JSON, IDs and overlarge payloads without storing", async (
   }
   assert.equal(store.objects.size, 0);
   assert.equal(acks, 0);
+});
+
+
+test("rejects raw or extra fields before store and acknowledgement", async () => {
+  const store = fakeStore(); let acks = 0;
+  const payload = JSON.parse(body.toString()); payload.term = "private synthetic term";
+  await assert.rejects(archiveDelivery({ body: Buffer.from(JSON.stringify(payload)), store, acknowledge: async () => { acks++; } }), /schema/);
+  assert.equal(store.objects.size, 0); assert.equal(acks, 0);
+});
+
+test("rejects duplicate JSON keys and noncanonical payloads before persistence", async () => {
+  const store = fakeStore(); let acks = 0;
+  const duplicate = Buffer.from(`{"eventId":"${id}","schemaVersion":1,"count":"private synthetic text","count":1,"timestamp":"2026-01-01T00:00:00.000Z"}`);
+  const padded = Buffer.from(` ${body.toString()}`);
+  for (const candidate of [duplicate, padded]) {
+    await assert.rejects(archiveDelivery({ body: candidate, store, acknowledge: async () => { acks++; } }), /noncanonical/);
+  }
+  assert.equal(store.objects.size, 0); assert.equal(acks, 0);
 });

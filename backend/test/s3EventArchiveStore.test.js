@@ -7,7 +7,7 @@ import { archiveDelivery } from "../src/eventArchiveContract.js";
 class PutObjectCommand { constructor(input) { this.input = input; } }
 class HeadObjectCommand { constructor(input) { this.input = input; } }
 const owner = "123456789012"; // test fixture, never used with AWS
-const event = Buffer.from(JSON.stringify({ eventId: "c99c7991-a39f-4f37-bf0b-8b6e7c4ed0cf", term: "example" }));
+const event = Buffer.from(JSON.stringify({ eventId: "c99c7991-a39f-4f37-bf0b-8b6e7c4ed0cf", schemaVersion: 1, count: 1, timestamp: "2026-01-01T00:00:00.000Z" }));
 const digest = createHash("sha256").update(event).digest("hex");
 const args = { PutObjectCommand, HeadObjectCommand, bucket: "example-test-bucket", kmsKeyId: "test-key", expectedBucketOwner: owner };
 

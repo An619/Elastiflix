@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createEventDispatchPrototype } from "../src/eventDispatchPrototype.js";
 import { replayPendingPrototype } from "../src/eventReplayPrototype.js";
 
-const event = (n) => Buffer.from(JSON.stringify({ eventId: `c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c${n}`, term: "movie" }));
+const event = (n) => Buffer.from(JSON.stringify({ eventId: `c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c${n}`, schemaVersion: 1, count: 1, timestamp: "2026-01-01T00:00:00.000Z" }));
 const makeBuffer = (maxEvents = 5) => createEventDispatchPrototype({ maxEvents, maxBytes: 1024, archive: async () => true, publish: async () => true });
 async function* source(items) { for (const item of items) yield item; }
 

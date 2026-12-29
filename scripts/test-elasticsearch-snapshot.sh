@@ -62,21 +62,47 @@ assert_contains() {
   grep -Fq -- "$1" "$2" || { printf 'Expected to find %s in %s\n' "$1" "$2" >&2; exit 1; }
 }
 
+# Registration requires explicit environment, mode, and exact confirmation.
 : > "$TEMP_DIR/curl.log"
-SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_BASE_PATH=elastiflix/test run_script register >/dev/null
+if SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 run_script register >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Registration without environment unexpectedly succeeded' >&2; exit 1
+fi
+[[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Invalid registration made an HTTP request' >&2; exit 1; }
+: > "$TEMP_DIR/curl.log"
+if SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_ENVIRONMENT=staging SNAPSHOT_REPOSITORY_MODE=writer run_script register >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Registration without confirmation unexpectedly succeeded' >&2; exit 1
+fi
+[[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Unconfirmed registration made an HTTP request' >&2; exit 1; }
+: > "$TEMP_DIR/curl.log"
+SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_ENVIRONMENT=staging SNAPSHOT_REPOSITORY_MODE=writer \
+  CONFIRM_REPOSITORY='REGISTER elastiflix-s3 writer elastiflix-dr-test/elastiflix/staging' run_script register >/dev/null
 assert_contains 'auth-header=loaded' "$TEMP_DIR/curl.log"
 assert_contains 'PUT https://elasticsearch.example.test:9200/_snapshot/elastiflix-s3' "$TEMP_DIR/curl.log"
 assert_contains '"bucket":"elastiflix-dr-test"' "$TEMP_DIR/curl.log"
+assert_contains '"base_path":"elastiflix/staging","readonly":false' "$TEMP_DIR/curl.log"
 if grep -Fq 'test-api-key' "$TEMP_DIR/curl.log"; then
-  echo 'API key leaked into curl arguments or request body' >&2
-  exit 1
+  echo 'API key leaked into curl arguments or request body' >&2; exit 1
 fi
-
 : > "$TEMP_DIR/curl.log"
-run_script apply-policy >/dev/null
-assert_contains 'PUT https://elasticsearch.example.test:9200/_slm/policy/elastiflix-daily' "$TEMP_DIR/curl.log"
-assert_contains '"schedule":"0 30 2 * * ?"' "$TEMP_DIR/curl.log"
-assert_contains '"expire_after":"30d","min_count":7,"max_count":35' "$TEMP_DIR/curl.log"
+SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_ENVIRONMENT=production SNAPSHOT_REPOSITORY_MODE=readonly \
+  CONFIRM_REPOSITORY='REGISTER elastiflix-s3 readonly elastiflix-dr-test/elastiflix/production' run_script register >/dev/null
+assert_contains '"base_path":"elastiflix/production","readonly":true' "$TEMP_DIR/curl.log"
+: > "$TEMP_DIR/curl.log"
+if SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_ENVIRONMENT=production SNAPSHOT_REPOSITORY_MODE=readwrite run_script register >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Invalid mode unexpectedly succeeded' >&2; exit 1
+fi
+[[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Invalid mode made an HTTP request' >&2; exit 1; }
+: > "$TEMP_DIR/curl.log"
+if SNAPSHOT_BUCKET=elastiflix-dr-test AWS_REGION=us-east-2 SNAPSHOT_BASE_PATH=elastiflix/test SNAPSHOT_ENVIRONMENT=staging SNAPSHOT_REPOSITORY_MODE=writer run_script register >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Legacy path override unexpectedly succeeded' >&2; exit 1
+fi
+[[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Legacy override made an HTTP request' >&2; exit 1; }
+: > "$TEMP_DIR/curl.log"
+if run_script apply-policy >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Unsafe policy unexpectedly accepted' >&2; exit 1
+fi
+assert_contains 'existing policies are not changed' "$TEMP_DIR/err"
+[[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Disabled policy made an HTTP request' >&2; exit 1; }
 
 : > "$TEMP_DIR/curl.log"
 if run_script restore elastiflix-manual-test >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then

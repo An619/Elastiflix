@@ -1,6 +1,6 @@
 // Offline prototype only. This in-memory buffer is NOT durable across a process
 // or node crash and is not wired into Backend.js. See the retention design.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { parseCanonicalSearchEvent } from "./searchEventSchema.js";
 const MAX_EVENT_BYTES = 64 * 1024;
 
 /**
@@ -33,10 +33,7 @@ export function createEventDispatchPrototype({ maxEvents, maxBytes, archive, pub
   function enqueue(body) {
     if (!accepting) return reject("closed");
     if (!Buffer.isBuffer(body) || body.length === 0 || body.length > MAX_EVENT_BYTES) return reject("invalid");
-    let event;
-    try { event = JSON.parse(body.toString("utf8")); } catch { return reject("invalid"); }
-    if (!event || typeof event !== "object" || Array.isArray(event) ||
-        typeof event.eventId !== "string" || !UUID.test(event.eventId)) return reject("invalid");
+    if (!parseCanonicalSearchEvent(body)) return reject("invalid");
     if (pending.length >= maxEvents || bytes + body.length > maxBytes) return reject("full");
     const copy = Buffer.from(body);
     pending.push({ body: copy, archived: false });

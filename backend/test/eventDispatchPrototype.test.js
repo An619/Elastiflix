@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createEventDispatchPrototype } from "../src/eventDispatchPrototype.js";
 
-const make = (n = "1") => Buffer.from(JSON.stringify({ eventId: `c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c${n}`, term: "movie" }));
+const make = (n = "1") => Buffer.from(JSON.stringify({ eventId: `c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c${n}`, schemaVersion: 1, count: 1, timestamp: "2026-01-01T00:00:00.000Z" }));
 const create = (options = {}) => createEventDispatchPrototype({ maxEvents: 2, maxBytes: 1024, archive: async () => true, publish: async () => true, ...options });
 
 test("enqueue is immediate and storage and broker are not called on the search path", () => {
@@ -88,4 +88,12 @@ test("drain after close processes pending events but rejects new ones", async ()
   assert.deepEqual(await buffer.processNext(), { state: "delivered" });
   assert.deepEqual(await buffer.processNext(), { state: "empty" });
   assert.equal(buffer.status().accepting, false);
+});
+
+test("rejects noncanonical or duplicate-key payloads before enqueue", () => {
+  const buffer = create();
+  const duplicate = Buffer.from('{"eventId":"c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c1","schemaVersion":1,"count":"private","count":1,"timestamp":"2026-01-01T00:00:00.000Z"}');
+  assert.deepEqual(buffer.enqueue(duplicate), { accepted: false, reason: "invalid" });
+  assert.deepEqual(buffer.enqueue(Buffer.concat([Buffer.from(" "), make()])), { accepted: false, reason: "invalid" });
+  assert.equal(buffer.status().pending, 0);
 });

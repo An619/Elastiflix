@@ -31,7 +31,6 @@ export function logged(searchType, handler) {
   return async (req, res) => {
     const started = Date.now();
     const { state = {}, queryConfig = {} } = req.body ?? {};
-    const query = state.searchTerm ?? "";
 
     try {
       const response = await handler(state, queryConfig);
@@ -42,29 +41,25 @@ export function logged(searchType, handler) {
         status: 200,
         duration_ms: Date.now() - started,
         search_type: searchType,
-        query,
-        results: response?.totalResults ?? response?.results?.length ?? 0,
-        page: state.current ?? 1
+        results: Number.isSafeInteger(response?.totalResults) && response.totalResults >= 0 ? response.totalResults : (Array.isArray(response?.results) ? response.results.length : 0),
+        page: Number.isSafeInteger(state.current) && state.current > 0 ? state.current : 1
       });
 
       res.json(response);
-    } catch (err) {
+    } catch {
       log.error({
         method: req.method,
         path: req.path,
         status: 500,
         duration_ms: Date.now() - started,
         search_type: searchType,
-        query,
-        error: err?.message ?? String(err),
-        // Elasticsearch client errors carry the useful detail down here.
-        es_error: err?.meta?.body?.error?.type ?? null
+        error: "search_failed"
       });
 
       // Upstream has no try/catch at all, so an ES failure becomes an
       // unhandled rejection and the client just hangs.
       // Do NOT leak err.message to the client (internal ES details);
-      // full detail stays in the structured log line above.
+      // Only a fixed error category is logged; exception messages may contain input.
       res.status(500).json({ error: "search_failed" });
     }
   };

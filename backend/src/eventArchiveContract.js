@@ -2,7 +2,7 @@
 // not wired into the application or a live queue. See the retention design.
 import { createHash } from "node:crypto";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { parseCanonicalSearchEvent } from "./searchEventSchema.js";
 const MAX_EVENT_BYTES = 64 * 1024;
 
 /**
@@ -24,16 +24,8 @@ export async function archiveDelivery({ body, store, acknowledge }) {
   if (!Buffer.isBuffer(body) || body.length === 0 || body.length > MAX_EVENT_BYTES) {
     throw new Error("invalid event size");
   }
-  let event;
-  try {
-    event = JSON.parse(body.toString("utf8"));
-  } catch {
-    throw new Error("invalid event JSON");
-  }
-  if (!event || Array.isArray(event) || typeof event !== "object" ||
-      typeof event.eventId !== "string" || !UUID.test(event.eventId)) {
-    throw new Error("invalid event ID");
-  }
+  const event = parseCanonicalSearchEvent(body);
+  if (!event) throw new Error("invalid event schema or noncanonical payload");
   if (!store || typeof store.putIfAbsent !== "function" || typeof acknowledge !== "function") {
     throw new Error("missing archive adapter");
   }

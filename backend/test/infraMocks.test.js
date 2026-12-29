@@ -6,6 +6,7 @@
 import { describe, it, before, mock } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { parseCanonicalSearchEvent } from "../src/searchEventSchema.js";
 
 process.env.REDIS_URL = "redis://fake-redis:6379";
 process.env.RABBITMQ_URL = "amqp://fake-amqp:5672";
@@ -118,10 +119,30 @@ describe("Backend with Redis + RabbitMQ (mocked)", () => {
     assert.equal(res.body.results[0].title, "Mocked Title");
     // res.json wrapper stored the body under the hashed key…
     assert.ok(store.has(cacheKeyFor(state, queryConfig)));
-    // …and published a search event for Kibana panels.
+    // …and published a term-free event (Kibana uses logs, not this queue).
     assert.equal(sentMessages.length, 1);
     assert.equal(sentMessages[0].queue, "search_events");
-    assert.match(sentMessages[0].content, /cache-miss-probe/);
+    assert.doesNotMatch(sentMessages[0].content, /cache-miss-probe/);
+    const event = JSON.parse(sentMessages[0].content);
+    assert.deepEqual(Object.keys(event).sort(), ["count", "eventId", "schemaVersion", "timestamp"]);
+    assert.equal(event.count, 1);
+    assert.equal(event.schemaVersion, 1);
+    assert.deepEqual(parseCanonicalSearchEvent(Buffer.from(sentMessages[0].content)), event);
+  });
+
+  it("does not log input on cache hits or misses, including injected page values", async () => {
+    const original = process.stdout.write;
+    const lines = [];
+    process.stdout.write = function (chunk) { lines.push(String(chunk)); return true; };
+    try {
+      const hit = { searchTerm: "synthetic-hit-private", current: "synthetic-hit-private" };
+      store.set(cacheKeyFor(hit, {}), JSON.stringify({ results: [], totalResults: 0 }));
+      assert.equal((await request(app).post("/api/search").send({ state: hit, queryConfig: {} })).status, 200);
+      const miss = { searchTerm: "synthetic-miss-private", current: "synthetic-miss-private" };
+      assert.equal((await request(app).post("/api/search").send({ state: miss, queryConfig: {} })).status, 200);
+    } finally { process.stdout.write = original; }
+    assert.doesNotMatch(lines.join(""), /synthetic-(hit|miss)-private/);
+    assert.ok(lines.some((line) => line.includes('"cache_hit":true')));
   });
 
   it("survives a failing cache read and still answers", async () => {

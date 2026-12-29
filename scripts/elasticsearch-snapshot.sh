@@ -8,9 +8,9 @@ usage() {
 Usage: scripts/elasticsearch-snapshot.sh COMMAND [SNAPSHOT]
 
 Commands:
-  register          Register the configured S3 repository (one-time setup)
+  register          Register S3 repository explicitly as writer or read-only
   verify            Ask Elasticsearch to verify repository access
-  apply-policy      Configure daily snapshots with bounded retention
+  apply-policy      Disabled: legacy retention can delete snapshots too early
   policy-status     Show SLM status and the configured policy
   snapshot [NAME]   Create and wait for a manual snapshot
   list              List snapshots in the repository
@@ -24,12 +24,14 @@ Required environment:
 Required only for `register`:
   SNAPSHOT_BUCKET         Existing, approved S3 bucket
   AWS_REGION              Region containing the S3 bucket
+  SNAPSHOT_ENVIRONMENT    staging or production
+  SNAPSHOT_REPOSITORY_MODE  writer or readonly
+  CONFIRM_REPOSITORY      Exact phrase shown on refusal; registration modifies ES
 
 Optional:
   SNAPSHOT_REPOSITORY     Default: elastiflix-s3
   SNAPSHOT_POLICY_ID      Default: elastiflix-daily
-  SNAPSHOT_BASE_PATH      Default: elastiflix/<CLUSTER_ID>
-  CLUSTER_ID              Default: elastiflix
+  Repository path         Fixed: elastiflix/<SNAPSHOT_ENVIRONMENT>
   ES_INDEX                Default: elastiflix-movies
   RESTORE_TARGET_INDEX    Default: ES_INDEX; set a staging index for restore drills
 
@@ -56,7 +58,6 @@ ES_API_KEY_FILE=${ES_API_KEY_FILE:-/run/secrets/elasticsearch/snapshot-api-key}
 ES_CA_FILE=${ES_CA_FILE:-/run/secrets/elasticsearch/ca.crt}
 SNAPSHOT_REPOSITORY=${SNAPSHOT_REPOSITORY:-elastiflix-s3}
 SNAPSHOT_POLICY_ID=${SNAPSHOT_POLICY_ID:-elastiflix-daily}
-CLUSTER_ID=${CLUSTER_ID:-elastiflix}
 ES_INDEX=${ES_INDEX:-elastiflix-movies}
 RESTORE_TARGET_INDEX=${RESTORE_TARGET_INDEX:-$ES_INDEX}
 
@@ -66,7 +67,7 @@ ES_URL=${ES_URL%/}
 [[ -r "$ES_CA_FILE" ]] || fail "CA file is not readable: $ES_CA_FILE"
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 
-for value in "$SNAPSHOT_REPOSITORY" "$SNAPSHOT_POLICY_ID" "$ES_INDEX" "$RESTORE_TARGET_INDEX" "$CLUSTER_ID"; do
+for value in "$SNAPSHOT_REPOSITORY" "$SNAPSHOT_POLICY_ID" "$ES_INDEX" "$RESTORE_TARGET_INDEX"; do
   [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid repository, policy, index, or cluster identifier: $value"
 done
 
@@ -108,10 +109,18 @@ case "$command_name" in
     AWS_REGION=${AWS_REGION:-}
     [[ "$SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || fail "SNAPSHOT_BUCKET must be an existing valid S3 bucket name"
     [[ "$AWS_REGION" =~ ^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$ ]] || fail "AWS_REGION must be an AWS region name"
-    SNAPSHOT_BASE_PATH=${SNAPSHOT_BASE_PATH:-elastiflix/$CLUSTER_ID}
-    [[ "$SNAPSHOT_BASE_PATH" =~ ^[A-Za-z0-9._/-]+$ && "$SNAPSHOT_BASE_PATH" != /* && "$SNAPSHOT_BASE_PATH" != *..* ]] || fail "SNAPSHOT_BASE_PATH must be a safe relative S3 prefix"
+    [[ -z ${SNAPSHOT_BASE_PATH:-} && -z ${CLUSTER_ID:-} ]] || fail "legacy SNAPSHOT_BASE_PATH and CLUSTER_ID are not accepted; use SNAPSHOT_ENVIRONMENT"
+    SNAPSHOT_ENVIRONMENT=${SNAPSHOT_ENVIRONMENT:-}
+    SNAPSHOT_REPOSITORY_MODE=${SNAPSHOT_REPOSITORY_MODE:-}
+    case "$SNAPSHOT_ENVIRONMENT" in staging|production) ;; *) fail "SNAPSHOT_ENVIRONMENT must be staging or production" ;; esac
+    case "$SNAPSHOT_REPOSITORY_MODE" in writer) readonly=false ;; readonly) readonly=true ;; *) fail "SNAPSHOT_REPOSITORY_MODE must be writer or readonly" ;; esac
+    SNAPSHOT_BASE_PATH="elastiflix/$SNAPSHOT_ENVIRONMENT"
+    expected="REGISTER $SNAPSHOT_REPOSITORY $SNAPSHOT_REPOSITORY_MODE $SNAPSHOT_BUCKET/$SNAPSHOT_BASE_PATH"
+    [[ ${CONFIRM_REPOSITORY:-} == "$expected" ]] || fail "set CONFIRM_REPOSITORY='$expected' after reviewing the repository and single-writer requirement"
+    # Registration can update an existing repository. Confirmation is not an
+    # ownership lock; IAM and operator procedures must enforce one writer.
     body=$(cat <<JSON
-{"type":"s3","settings":{"bucket":"$SNAPSHOT_BUCKET","region":"$AWS_REGION","base_path":"$SNAPSHOT_BASE_PATH"}}
+{"type":"s3","settings":{"bucket":"$SNAPSHOT_BUCKET","region":"$AWS_REGION","base_path":"$SNAPSHOT_BASE_PATH","readonly":$readonly}}
 JSON
 )
     request PUT "/_snapshot/$SNAPSHOT_REPOSITORY" "$body"
@@ -120,11 +129,7 @@ JSON
     request POST "/_snapshot/$SNAPSHOT_REPOSITORY/_verify"
     ;;
   apply-policy)
-    body=$(cat <<JSON
-{"schedule":"0 30 2 * * ?","name":"<elastiflix-{now/d}>","repository":"$SNAPSHOT_REPOSITORY","config":{"indices":"$ES_INDEX","ignore_unavailable":false,"include_global_state":false,"partial":false},"retention":{"expire_after":"30d","min_count":7,"max_count":35}}
-JSON
-)
-    request PUT "/_slm/policy/$SNAPSHOT_POLICY_ID" "$body"
+    fail "disabled: legacy SLM retention can delete snapshots under 30 days; existing policies are not changed by this refusal"
     ;;
   policy-status)
     request GET "/_slm/status"

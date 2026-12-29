@@ -23,7 +23,7 @@ This tracker is a plan, not a claim that controls are deployed or verified. Exis
 |---|---|---|---|---|
 | 0 | Agree production requirements and baseline | In progress | Product and operator decisions | [Foundation](production-phase-0-foundation.md); [cost and recovery draft](production-phase-0-cost-and-recovery.md); user owns cost, alerts and production approval |
 | 1 | Secure access, identity, secrets and traffic | Not started | Phase 0 decisions | Unassigned |
-| 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); no AWS restore test |
+| 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); [architecture review](security/backup-architecture-review.md); no AWS restore test |
 | 3 | Remove critical single points of failure | Not started | Phase 0 objectives; Phase 2 recovery design | Unassigned |
 | 4 | Harden application and dependency failures | Not started | Phase 0; coordinate with Phases 1 and 3 | Unassigned |
 | 5 | Make infrastructure and delivery reproducible | Not started | Phase 0; coordinate with Phases 1–4 | Unassigned |
@@ -42,7 +42,7 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - [ ] Confirm Redis has no unique data before treating it as disposable, as selected by the owner. Search events should be retained for 30 days, with fail-open search and acknowledged pre-durability loss risk; exact scope, privacy and delivery semantics remain open.
 - [ ] Write threat model, risk register, release criteria and approval process; record decisions in a reviewed ADR or this tracker.
 
-**Exit evidence:** approved requirements and threat model, named owners, release baseline, environment inventory, and measurable acceptance criteria. See the [operational targets, baseline and threat model](production-phase-0-operational-baseline.md) for owner-approved starting objectives and remaining verification.
+**Exit evidence:** approved requirements and threat model, named owners, release baseline, environment inventory, and measurable acceptance criteria. Current [Phase 0 decision and exit review](phase-0-decision-and-exit-review.md) records the remaining blockers and planning defaults; Phase 0 is not complete. See the [operational targets, baseline and threat model](production-phase-0-operational-baseline.md) for owner-approved starting objectives and remaining verification.
 
 ## Phase 1 — Security, identity and network access
 
@@ -129,6 +129,7 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - **Redis:** The owner selected disposable cache behavior, provided no unique data is stored; actual usage and dependencies must be verified before teardown.
 - **Movie data:** User has no updated movie data and does not plan to update the GitHub dataset when movie data changes. Treat the checked-in dataset as the planned demo seed, not proof that it matches any live index or that no runtime writes exist. Review authoritative-source and recovery scope before teardown.
 - **RabbitMQ events:** Search events should be preserved for 30 days, including across planned cluster teardown and recreation. The owner requires searches to continue if event storage is unavailable. Use nonblocking buffering, retries, monitoring and safe teardown checks, but event loss remains possible until a durable write succeeds; zero loss cannot be guaranteed under arbitrary failures. The existing queue's 24-hour TTL and drop-head limit are insufficient. Define exact guarantees, secure retention and deletion; test durable off-cluster storage, backup and recovery.
+- **Movie-index snapshots:** Owner approved a planning target of at least 30 days per snapshot, keeping the last good copy longer when needed, including during shutdown, and a snapshot after catalog verification and before teardown, plus daily while the cluster runs. This is separate from event retention and not yet implemented; cleanup and last-good-copy validation remain to be designed and tested; spending is not approved.
 - **Recovery:** User agrees to test recovery. Actual recovery, zero-data-loss coverage and recovery times remain unverified; use an isolated environment and obtain approval before any resources or destructive operations.
 - **AWS plan and budget:** User reports a free-tier AWS account, but eligibility, credits, restrictions and remaining balances are unverified. The user confirmed a $50 per month target covering all AWS resources across both environments, including retained storage. Do not assume zero cost or create paid resources without an estimate and explicit approval.
 
@@ -166,3 +167,9 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - The owner approved the availability and recovery targets as starting objectives; see [operational targets](production-phase-0-operational-baseline.md). They are untested, and this does not approve residual risks, AWS changes, spending or Phase 0 exit.
 
 - Owner selected disposable Redis caching subject to verification and excluding raw search terms from future 30-day event archives. Existing logs and RabbitMQ messages still contain terms; log privacy needs separate review. Peak concurrency and monthly session count remain undecided; threat-model review discussion is requested. [Operational baseline](production-phase-0-operational-baseline.md).
+
+- Load planning update: owner selected a 10-concurrent-visitor test scenario; request rate, duration and pass criteria remain open. Monthly staging and production run counts are unknown; one of each can be used only as an illustrative cost scenario, not an actual estimate, spending approval or ceiling.
+
+- The owner selected removing raw search terms from application logs and live RabbitMQ messages, and replacing the Top search terms panel with an aggregate panel. This and the term-free 30-day archive are unimplemented; log retention and historical-data handling remain open. [Privacy review](security/search-term-privacy-review.md).
+
+- Local-only privacy implementation now removes explicit search terms from backend logs and the versioned live-event shape, adds a strict prototype archive schema, and changes the dashboard to aggregate search types. Mocked tests do not prove deployed privacy or 30-day retention; legacy event consumers, historical data and live collection paths require review.

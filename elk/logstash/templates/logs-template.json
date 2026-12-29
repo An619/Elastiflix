@@ -9,7 +9,6 @@
     "mappings": {
       "properties": {
         "@timestamp":   { "type": "date" },
-        "search_query": { "type": "keyword" },
         "search_type":  { "type": "keyword" },
         "http_method":  { "type": "keyword" },
         "http_path":    { "type": "keyword" },

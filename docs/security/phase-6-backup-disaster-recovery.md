@@ -1,12 +1,10 @@
 # Phase 6 — Backup, restore, and disaster recovery
 
+> **Current branch safety update:** This older document contains historical objectives and design assumptions. The owner-approved objectives and movie snapshot policy are in the [operational baseline](../production-phase-0-operational-baseline.md) and [retention design](snapshot-retention-cleanup-design.md). The legacy SLM policy can violate minimum retention; `apply-policy` now refuses. This does not alter any policy already installed. No AWS backup has been verified.
+
 ## Status: tooling and procedure in place, backups NOT active
 
-This phase adds an operator-run Elasticsearch snapshot client, a tested SLM
-policy definition, and a restore procedure. Nothing here creates a bucket, IAM
-role, repository, snapshot, or restore. **Backups are inactive until an operator
-supplies an approved S3 destination and identity, registers the repository,
-applies the SLM policy, and verifies a real snapshot.**
+This phase contains an operator-run Elasticsearch snapshot client and historical restore procedure. The legacy SLM policy is unsafe for the approved retention target and its application is disabled. Nothing here creates a bucket, IAM role, repository, snapshot, or restore. No AWS backup has been verified.
 
 The tooling was ported from PR #32 (`arena/90ec80bf-elastiflix`), which shares no
 history with the current `main`. It was reviewed and re-tested here rather than
@@ -46,9 +44,7 @@ These numbers are planning targets for a single-node demo deployment. They are
 
 ## Elasticsearch snapshot design
 
-- **SLM, not PVC copies.** Schedule `0 30 2 * * ?` (02:30 UTC daily),
-  `expire_after: 30d`, `min_count: 7`, `max_count: 35`, `include_global_state:
-  false`, `partial: false`, indices limited to `elastiflix-movies`.
+- **Retention redesign required.** The legacy 02:30 UTC SLM policy used `expire_after: 30d`, `min_count: 7`, and `max_count: 35`; it could delete snapshots before 30 days. The script refuses to apply it. Existing installed policies remain unchanged; safe scheduling and cleanup are not implemented.
 - **Destination:** an existing, approved, dedicated S3 bucket — never the
   Terraform state bucket. Requires public-access blocks, TLS-only access,
   server-side encryption, versioning, access logging, and an approved retention
@@ -64,45 +60,16 @@ These numbers are planning targets for a single-node demo deployment. They are
   survive a regional outage or account loss. Do not claim regional DR until a
   second region, bucket, key and replication role are approved and funded.
 
-## Operator procedure: enable snapshots
+## Operator procedure: not yet approved
 
-Prerequisites: approved bucket and prefix, S3 repository support on every node,
-a workload identity scoped to that prefix, a dedicated API key, network access
-to Elasticsearch, and the trusted CA certificate. Keep credentials out of argv,
-shell history, logs, Git and chat.
-
-The script requires `ES_URL` to be **HTTPS** and `ES_CA_FILE` to exist; it reads
-the API key from a file into a `0600` temporary curl header file and deletes it on
-exit.
-
-```bash
-export ES_URL='https://elasticsearch.example:9200'
-export ES_CA_FILE=/secure/path/ca.crt
-export ES_API_KEY_FILE=/secure/path/snapshot-api-key
-
-# 1. Register the already-approved bucket (mutates Elasticsearch configuration).
-SNAPSHOT_BUCKET='<approved-bucket>' \
-AWS_REGION='<bucket-region>' \
-SNAPSHOT_BASE_PATH='elastiflix/<cluster-id>' \
-  scripts/elasticsearch-snapshot.sh register
-
-# 2. Prove the nodes can reach S3.
-scripts/elasticsearch-snapshot.sh verify
-
-# 3. Enable the daily policy, then confirm it exists.
-scripts/elasticsearch-snapshot.sh apply-policy
-scripts/elasticsearch-snapshot.sh policy-status
-
-# 4. Take one snapshot now and list it.
-scripts/elasticsearch-snapshot.sh snapshot
-scripts/elasticsearch-snapshot.sh list
-```
-
-None of this runs in CI, Argo CD, or Ansible. `register` and `apply-policy`
-change Elasticsearch state and need the normal change approval.
-
-Commands: `register`, `verify`, `apply-policy`, `policy-status`, `snapshot`,
-`list`, `restore`.
+Do not enable this legacy procedure against AWS. A safe policy, isolated IAM,
+SSE-S3 bucket controls, scheduling and cleanup need implementation and tests,
+plus an approved cost estimate and change plan. The client now requires an
+explicit staging/production environment and writer/read-only mode when
+registering, and requires an exact confirmation phrase. Registration can update
+an existing repository; the script does not enforce the single-writer rule or
+IAM isolation. Use read-only registration for recovery. See the
+[retention design](snapshot-retention-cleanup-design.md) for remaining gates.
 
 ## Restore and drill procedure
 
@@ -147,7 +114,7 @@ AWS production credential locally.
 
 - `bash -n` passes for the snapshot client and its test.
 - `scripts/test-elasticsearch-snapshot.sh` passes with a mocked `curl`: it
-  asserts the repository and policy requests, that the API key never appears in
+  asserts explicit repository registration and rejection of the unsafe policy, that the API key never appears in
   curl arguments or the request body, that restore requires the exact
   confirmation phrase, that an existing target index is refused, that a
   non-`SUCCESS` snapshot is refused, that the staging rename is applied, that a

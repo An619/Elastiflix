@@ -43,7 +43,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 6. At runtime, **NGINX Ingress** routes `elastiflix.local` → frontend and `api.elastiflix.local` → backend.
 7. The **backend** serves search (lexical / semantic / hybrid / rerank), answers autocomplete, caches responses in **Redis**, publishes search analytics events to **RabbitMQ**, and exposes `/metrics` + `/healthz`.
 8. **Observability** is wired in, not bolted on: Filebeat/Metricbeat → Logstash → Elasticsearch → Kibana for logs, Prometheus + Grafana for metrics and SLO burn-rate alerts.
-9. **Backups** are taken by the Elasticsearch snapshot client (`scripts/elasticsearch-snapshot.sh`, SLM-backed) into an S3 repository — procedure and RPO/RTO in
+9. **Backups** are not established by this repository. The Elasticsearch snapshot client (`scripts/elasticsearch-snapshot.sh`) is unverified against AWS; its legacy SLM policy is disabled pending a retention-safe design — see
 [docs/security/phase-6-backup-disaster-recovery.md](docs/security/phase-6-backup-disaster-recovery.md). There is no Velero installation in this repository.
 
 > Search data model: the catalog (`data-loader/movies/movies.json.gz`) is bulk-indexed by `data-loader/index-data.py`, which derives the `user_score` facet from TMDB `vote_average` and pulls ELSER/E5 inference pipelines (`data-loader/config/`) so the same index serves BM25, vector semantic, hybrid, and reranked retrieval.
@@ -97,7 +97,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 | **Sealed Secrets** | Encrypted secrets in git | Controller is installed by `bootstrap.sh`, but the tree currently carries **no** `*-sealedsecret.yaml`: Minikube credentials are created as plain Secrets by `bootstrap.sh`. See [Deployment status](#-deployment-status) |
 | **External Secrets Operator** | Cloud secrets sync | EKS: syncs AWS Secrets Manager → K8s Secrets via **IRSA** (no static AWS keys); IRSA role scoped to `secret:elastiflix/*` |
 | **GitHub Actions** | CI/CD engine | Reusable workflows fanned out by `devsecops.yml`; all third-party actions **pinned to commit SHAs** |
-| **Elasticsearch SLM snapshots** | Backup & restore | `scripts/elasticsearch-snapshot.sh` drives the snapshot lifecycle: daily 02:30 UTC, 30-day expiry, `elastiflix-movies` only, S3 repository ([backup/DR design](docs/security/phase-6-backup-disaster-recovery.md)) |
+| **Elasticsearch SLM snapshots** | Backup & restore | `scripts/elasticsearch-snapshot.sh` is an unverified operator client; automatic policy application is disabled pending a retention-safe design ([backup/DR design](docs/security/phase-6-backup-disaster-recovery.md)) |
 | **Reviewed promotion** | GitOps trigger | `docker-push` publishes `<sha>`-tagged, signed images and reports their digests; promoting one into the manifests is a reviewed commit |
 
 ### 🛡️ DevSecOps & quality gates

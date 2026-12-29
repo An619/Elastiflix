@@ -74,8 +74,8 @@ let redisClient = null;
 const redisURL = redisUrl();
 if (redisURL) {
   redisClient = createClient({ url: redisURL });
-  redisClient.on("error", (err) => log.error({ event: "redis_error", error: err.message }));
-  await redisClient.connect().catch((err) => log.error({ event: "redis_connect_fail", error: err.message }));
+  redisClient.on("error", () => log.error({ event: "redis_error", error: "operation_failed" }));
+  await redisClient.connect().catch(() => log.error({ event: "redis_connect_fail", error: "operation_failed" }));
 } else {
   log.info({ event: "redis_disabled", message: "REDIS_URL/REDIS_HOST not set; caching disabled" });
 }
@@ -91,8 +91,8 @@ async function connectRabbitMQ() {
   }
   try {
     rabbitConnection = await amqp.connect(url);
-    rabbitConnection.on("error", (err) => {
-      log.error({ event: "rabbitmq_connection_error", error: err.message });
+    rabbitConnection.on("error", () => {
+      log.error({ event: "rabbitmq_connection_error", error: "operation_failed" });
       rabbitChannel = null;
     });
     rabbitConnection.on("close", () => {
@@ -101,8 +101,8 @@ async function connectRabbitMQ() {
       rabbitConnection = null;
     });
     rabbitChannel = await rabbitConnection.createChannel();
-    rabbitChannel.on("error", (err) => {
-      log.error({ event: "rabbitmq_channel_error", error: err.message });
+    rabbitChannel.on("error", () => {
+      log.error({ event: "rabbitmq_channel_error", error: "operation_failed" });
       rabbitChannel = null;
     });
     rabbitChannel.on("close", () => {
@@ -119,8 +119,8 @@ async function connectRabbitMQ() {
       },
     });
     log.info({ event: "rabbitmq_connected" });
-  } catch (err) {
-    log.error({ event: "rabbitmq_fail", error: err.message });
+  } catch {
+    log.error({ event: "rabbitmq_fail", error: "operation_failed" });
   }
 }
 // AWAIT the connection before starting the app
@@ -273,15 +273,14 @@ const cachedSearch = async (req, res, next) => {
           // panel report the cache hit rate rather than search speed.
           duration_ms: Date.now() - served,
           search_type: "lexical",
-          query: searchTerm,
-          results: body?.totalResults ?? body?.results?.length ?? 0,
-          page: state.current ?? 1,
+          results: Number.isSafeInteger(body?.totalResults) && body.totalResults >= 0 ? body.totalResults : (Array.isArray(body?.results) ? body.results.length : 0),
+          page: Number.isSafeInteger(state.current) && state.current > 0 ? state.current : 1,
           cache_hit: true,
         });
         return res.json(body);
       }
-    } catch (err) {
-      log.error({ event: "cache_error", error: err.message });
+    } catch {
+      log.error({ event: "cache_error", error: "operation_failed" });
     }
   }
 
@@ -292,12 +291,12 @@ const cachedSearch = async (req, res, next) => {
         redisClient.setEx(cacheKey, 300, JSON.stringify(body)).catch(() => { });
       }
 
-      if (rabbitChannel) {
+      if (rabbitChannel && Array.isArray(body.results)) {
         try {
-          const message = JSON.stringify({ term: searchTerm, count: body.results.length, timestamp: new Date() });
+          const message = JSON.stringify({ eventId: crypto.randomUUID(), schemaVersion: 1, count: body.results.length, timestamp: new Date().toISOString() });
           rabbitChannel.sendToQueue("search_events", Buffer.from(message), { persistent: true });
-        } catch (err) {
-          log.error({ event: "rabbitmq_publish_fail", error: err.message });
+        } catch {
+          log.error({ event: "rabbitmq_publish_fail", error: "operation_failed" });
         }
       }
     }
@@ -315,10 +314,10 @@ app.post("/api/autocomplete", async (req, res) => {
   const { state = {}, queryConfig = {} } = req.body ?? {};
   try {
     res.json(await SearchConnector.onAutocomplete(state, queryConfig));
-  } catch (err) {
+  } catch {
     // The response middleware counts the resulting 5xx once; incrementing here
     // as well would double-count the same failed request.
-    log.error({ event: "autocomplete_failed", error: err?.message ?? String(err) });
+    log.error({ event: "autocomplete_failed", error: "operation_failed" });
     res.status(500).json({ error: "autocomplete_failed" });
   }
 });

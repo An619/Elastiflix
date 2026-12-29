@@ -45,6 +45,21 @@ def http_json(url, method="GET", data=None):
         return json.load(response)
 
 
+def loopback_port(bindings):
+    # Do not broaden this to wildcard or non-loopback addresses. Include Docker's
+    # reported bindings in the error so platform differences can be diagnosed.
+    if (not isinstance(bindings, list) or len(bindings) != 1 or
+            not isinstance(bindings[0], dict) or bindings[0].get("HostIp") != "127.0.0.1"):
+        raise RuntimeError(f"Unexpected published port bindings: {bindings!r}; refusing to run test.")
+    try:
+        port = int(bindings[0]["HostPort"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError(f"Invalid published port bindings: {bindings!r}; refusing to run test.") from None
+    if not 1 <= port <= 65535:
+        raise RuntimeError(f"Invalid published port bindings: {bindings!r}; refusing to run test.")
+    return port
+
+
 def wait_ready(base, expected_cluster):
     deadline = time.monotonic() + 180
     last_error = None
@@ -99,9 +114,7 @@ def main():
                 raise RuntimeError("Unexpected Docker container ID; inspect the named test container manually.")
             inspect = json.loads(run(["docker", "inspect", container_id], capture_output=True, timeout=15).stdout)[0]
             bindings = inspect["NetworkSettings"]["Ports"]["9200/tcp"]
-            if len(bindings) != 1 or bindings[0]["HostIp"] != "127.0.0.1":
-                raise RuntimeError("Unexpected published port; refusing to run test.")
-            port = int(bindings[0]["HostPort"])
+            port = loopback_port(bindings)
             base = f"http://127.0.0.1:{port}"
             wait_ready(base, cluster_name)
             print("Disposable Elasticsearch is ready; running synthetic-data checks...", flush=True)

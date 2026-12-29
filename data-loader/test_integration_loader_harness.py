@@ -25,6 +25,16 @@ class DockerSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Only local"):
                 harness.require_local_docker()
 
+    def test_requires_one_valid_ipv4_loopback_binding(self):
+        self.assertEqual(harness.loopback_port([{"HostIp": "127.0.0.1", "HostPort": "49152"}]), 49152)
+        for bindings in (None, [], [{"HostIp": "0.0.0.0", "HostPort": "49152"}],
+                         [{"HostIp": "127.0.0.1", "HostPort": "0"}],
+                         [{"HostIp": "127.0.0.1", "HostPort": "oops"}],
+                         [{"HostIp": "127.0.0.1", "HostPort": "49152"},
+                          {"HostIp": "::", "HostPort": "49152"}]):
+            with self.subTest(bindings=bindings), self.assertRaisesRegex(RuntimeError, "bindings"):
+                harness.loopback_port(bindings)
+
     def test_refuses_an_unexpected_elasticsearch_cluster(self):
         with mock.patch.object(harness, "http_json", return_value={"cluster_name": "not-ours"}):
             with self.assertRaisesRegex(RuntimeError, "identity mismatch"):

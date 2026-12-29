@@ -19,6 +19,8 @@ import uuid
 import venv
 from pathlib import Path
 
+from recovery_candidate import compare_candidate, complete_search_hits
+
 ROOT = Path(__file__).resolve().parent
 IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:9.1.0"
 
@@ -78,6 +80,43 @@ def wait_ready(base, expected_cluster):
             last_error = error
             time.sleep(2)
     raise RuntimeError(f"Disposable Elasticsearch did not become ready: {last_error}")
+
+
+def validate_synthetic_recovery(base, loader):
+    # The active alias and both indexes exist only in this disposable
+    # instance. Validation must not change the alias or perform cutover.
+    http_json(base + "/safe-loader-test/_alias/synthetic-live", method="PUT")
+    before_alias = http_json(base + "/_alias/synthetic-live")
+    if set(before_alias) != {"safe-loader-test"}:
+        raise RuntimeError("Unexpected initial synthetic alias target.")
+    candidate = loader("recovery-candidate-test")
+    if candidate.returncode != 0:
+        raise RuntimeError("Recovery candidate load failed:\n" + candidate.stderr[-3000:])
+    http_json(base + "/recovery-candidate-test/_refresh", method="POST")
+    response = http_json(base + "/recovery-candidate-test/_search?allow_partial_search_results=false",
+                         method="POST", data={"size": 10, "track_total_hits": True,
+                                              "query": {"match_all": {}}})
+    hits = complete_search_hits(response)
+    expected = {
+        "1": {"id": "1", "title": "Synthetic One", "vote_average": 7.5, "user_score": 7.5},
+        "2": {"id": "2", "title": "Synthetic Two", "vote_average": 8.0, "user_score": 8.0},
+    }
+    result = compare_candidate(expected, hits, "recovery-candidate-test")
+    if not result["verified"]:
+        raise RuntimeError(f"Recovery candidate validation failed: {result}")
+    corrupted_expected = {**expected, "2": {**expected["2"], "title": "mismatch"}}
+    if compare_candidate(corrupted_expected, hits, "recovery-candidate-test")["verified"]:
+        raise RuntimeError("Recovery validation accepted a content mismatch.")
+    search_response = http_json(base + "/recovery-candidate-test/_search?allow_partial_search_results=false",
+                                method="POST", data={"size": 10, "track_total_hits": True,
+                                                     "query": {"match_phrase": {"title": "Synthetic One"}}})
+    search_hits = complete_search_hits(search_response)
+    if not compare_candidate({"1": expected["1"]}, search_hits, "recovery-candidate-test")["verified"]:
+        raise RuntimeError("Representative synthetic search returned an unexpected result.")
+    if set(http_json(base + "/_alias/synthetic-live")) != {"safe-loader-test"}:
+        raise RuntimeError("Synthetic alias changed during candidate validation.")
+    print("PASS: candidate documents and synthetic search validated; alias unchanged.")
+
 
 
 def main():
@@ -161,6 +200,8 @@ def main():
                 raise RuntimeError("Existing-index protection did not reject the second load.")
             if http_json(base + "/safe-loader-test/_count")["count"] != before:
                 raise RuntimeError("Existing index count changed during the second load.")
+            validate_synthetic_recovery(base, loader)
+
             dataset([{"id": 1}, {"id": "1"}])
             duplicate = loader("duplicate-loader-test")
             if duplicate.returncode == 0 or "duplicate IDs" not in duplicate.stderr:

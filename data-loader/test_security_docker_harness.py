@@ -26,9 +26,61 @@ rotation_spec.loader.exec_module(rotation)
 backend_spec = importlib.util.spec_from_file_location("backend_drill", ROOT / "data-loader/security_backend_drill.py")
 backend = importlib.util.module_from_spec(backend_spec)
 backend_spec.loader.exec_module(backend)
+loader_spec = importlib.util.spec_from_file_location("loader_drill", ROOT / "data-loader/security_loader_drill.py")
+loader = importlib.util.module_from_spec(loader_spec)
+loader_spec.loader.exec_module(loader)
 
 
 class SecurityDrillTests(unittest.TestCase):
+    def test_loader_drill_synthetic_sequence_and_scoped_cleanup(self):
+        suffix = "1" * 32
+        commands, state = [], {"case": ""}
+        ids = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
+        def docker(args, timeout=60):
+            commands.append(args)
+            if args[0] == "create":
+                name = args[args.index("--name") + 1]
+                state["case"] = next(part for part in ("cert", "good", "revoked", "wrong-ca") if "loader-" + part + "-" in name)
+                return next(ids)
+            if args[0] == "cp" and args[1].endswith(":/tmp/wrong.zip"):
+                with zipfile.ZipFile(args[2], "w") as archive:
+                    archive.writestr("wrong-ca/wrong-ca.crt", b"wrong-cert")
+            if args[0] == "wait": return "0" if state["case"] == "good" else "1"
+            return ""
+        def request(url, context, method="GET", payload=None, authorization=None):
+            if url.endswith("/_security/api_key"): return 200, {"encoded": "synthetic-key"}
+            if url.endswith("/synthetic-movies/_doc/forbidden") or url.endswith("/_security/user"): return 403, None
+            if url.endswith("/synthetic-loader-good/_doc/1"): return 200, {"_source": {"title": "Synthetic Loader Movie"}}
+            if url.endswith("/synthetic-loader-revoked") or url.endswith("/synthetic-loader-wrong-ca"): return 404, None
+            raise AssertionError("unexpected synthetic request")
+        def process(args, **kwargs):
+            if args[0] == "git": return SimpleNamespace(returncode=0)
+            if args[1] == "logs":
+                text = {"good": "All tasks completed successfully.", "revoked": "AuthenticationException", "wrong-ca": "TlsError"}[state["case"]]
+                return SimpleNamespace(returncode=0, stdout=text, stderr="")
+            raise AssertionError("unexpected cleanup")
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, request=request, expect_status=drill.expect_status)
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, patch.object(loader.subprocess, "run", side_effect=process), contextlib.redirect_stdout(out):
+            loader.run(adapter, Path(folder), b"trusted-cert", "network", suffix,
+                       "elastiflix.disposable-security-test=" + suffix, "https://test", None, "auth", "revoked-key")
+        self.assertEqual(out.getvalue().count("PASS:"), 3)
+        self.assertNotIn("synthetic-key", out.getvalue())
+        self.assertEqual(sum(c[0] == "create" for c in commands), 4)
+        self.assertEqual(sum(c[:2] == ["rm", "-f"] for c in commands), 4)
+        for cmd in [c for c in commands if c[0] == "create"]:
+            self.assertIn("--label", cmd)
+            self.assertIn("elastiflix.disposable-security-test=" + suffix, cmd)
+            self.assertNotIn("synthetic-key", " ".join(cmd))
+
+    def test_loader_drill_rejects_unreviewed_input_before_creating_resources(self):
+        adapter = SimpleNamespace(docker=MagicMock())
+        with tempfile.TemporaryDirectory() as folder, patch.object(loader.subprocess, "run", return_value=SimpleNamespace(returncode=1)), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "differ from HEAD"):
+                loader.run(adapter, Path(folder), b"cert", "network", "1" * 32,
+                           "elastiflix.disposable-security-test=" + "1" * 32, "https://test", None, "auth", "revoked")
+        adapter.docker.assert_not_called()
+
     def test_identifier_rejects_ambiguous_cleanup_targets(self):
         self.assertEqual(drill.identifier("a" * 64), "a" * 64)
         for value in ("", "a" * 12, "g" * 64, "a" * 64 + "\n", "../../../other"):

@@ -31,3 +31,21 @@ The offline helper tests should pass before starting the Docker drill. `npm ci` 
 - Not a production credential rotation procedure. The synthetic key test does not restart application pods or prove secret-mount refresh.
 
 Keep Phase 1 open until the remaining controls are implemented and actual positive/negative tests, rotation, and review (or an owner-approved exception) are documented. AWS resources or spending require a separate reviewed plan and explicit approval.
+
+## Extended Kibana and Logstash drill (new, not yet run)
+
+After pulling the commit containing `security_client_drill.py`, the owner can opt in to a longer test:
+
+```bash
+cd backend
+npm ci
+cd ..
+python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v
+python data-loader/integration-security-docker.py --clients
+```
+
+This repeats the already-passed Elasticsearch test on a fresh disposable cluster, then downloads and starts Kibana 9.1 and Logstash 9.1 **one at a time** on the test network. Elasticsearch and Kibana each have a 2 GiB container limit; allow at least 4 GiB for Docker Desktop plus host overhead, and several gigabytes of disk/image download. It can take several minutes. Kibana's temporary HTTP port is published only on loopback; this is deliberately not a production ingress design. Only a synthetic ES CA certificate (not its private key) goes to client containers. Temporary tokens and API keys are synthetic, placed in those disposable container environments, and must not be copied from container inspection or logs.
+
+The extension checks Kibana becomes available using a service token and verified HTTPS to the synthetic ES node, anonymous access to a management API is denied, and a synthetic operator succeeds. It then creates a synthetic index and limited writer key, verifies that key cannot administer users, and runs the repository movie pipeline's **input/filter stages** with a test-only verified-TLS output and one synthetic movie. It checks the title and derived score in ES. It does not run the repository's existing insecure output unchanged, test template management, prove exact production roles, or test wrong-CA/wrong-key behavior in Kibana or Logstash. The ES node and client containers are single-use and removed by ID; as before, only exact uniquely named test resources may be inspected on cleanup failure. Images may remain cached.
+
+The extended drill has **not been run in the sandbox**. Its offline tests use mocks, not Docker. If it fails, report only the printed `PASS` lines and sanitized `SECURITY DRILL FAILED` line; never share container environment, log dumps, tokens, CA private keys or Docker inspect output. Runtime failure may require a reviewed harness correction and rerun. This does not test Kubernetes, actual client mounts or network policies, CA rotation, ingress, public HTTPS, AWS, or a security review; Phase 1 stays open.

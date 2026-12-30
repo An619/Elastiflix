@@ -78,7 +78,7 @@ def expect_tls_failure(url, context):
     raise RuntimeError("Expected TLS certificate verification to fail.")
 
 
-def main():
+def main(with_clients=False):
     local.require_local_docker()
     catalog.check_docker_version(docker(["version", "--format", "{{.Server.Version}}"], 15))
     if not (ROOT / "backend/node_modules/@elastic/search-ui-elasticsearch-connector").is_dir():
@@ -98,7 +98,7 @@ def main():
             print("Creating temporary synthetic certificate (image download may take time)...", flush=True)
             generator = identifier(docker(["create", "--name", generator_name, "--label", label, "--network", "none",
                 "--entrypoint", "/usr/share/elasticsearch/bin/elasticsearch-certutil", IMAGE,
-                "cert", "--self-signed", "--pem", "--name", "synthetic-es", "--ip", "127.0.0.1",
+                "cert", "--self-signed", "--pem", "--name", "synthetic-es", "--ip", "127.0.0.1", "--dns", "elasticsearch",
                 "--days", "2", "--out", "/tmp/security-test.zip"], 600))
             docker(["start", "-a", generator], 180)
             docker(["cp", generator + ":/tmp/security-test.zip", str(temp / "certs.zip")])
@@ -116,7 +116,7 @@ def main():
             cluster = "elastiflix-security-" + suffix
             network = identifier(docker(["network", "create", "--driver", "bridge", "--label", label, net_name]))
             print("Starting disposable authenticated HTTPS Elasticsearch on loopback...", flush=True)
-            es = identifier(docker(["create", "--name", es_name, "--label", label, "--network", network,
+            es = identifier(docker(["create", "--name", es_name, "--label", label, "--network", network, "--network-alias", "elasticsearch",
                 "--publish", "127.0.0.1::9200", "--memory", "2g", "--env", "discovery.type=single-node",
                 "--env", "cluster.name=" + cluster, "--env", "ES_JAVA_OPTS=-Xms512m -Xmx512m",
                 "--env", "ELASTIC_PASSWORD=" + password, "--env", "xpack.security.enabled=true",
@@ -178,7 +178,13 @@ def main():
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, first_auth)[0], 401, "Old invalidated key")
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, second_auth)[0], 200, "Replacement key after invalidation")
             print("PASS: scoped reader, denied write/admin, and synthetic API-key overlap/rotation.")
-            print("LIMITS: single node only; not Kibana, Logstash, Kubernetes, AWS, CA rotation, ingress or production.")
+            if with_clients:
+                from types import SimpleNamespace
+                from security_client_drill import run as run_clients
+                adapter = SimpleNamespace(docker=docker, identifier=identifier, local=local, request=request, expect_status=expect_status)
+                run_clients(adapter, temp, cert, network, suffix, label, base, context, auth)
+            else:
+                print("LIMITS: single node only; not Kibana, Logstash, Kubernetes, AWS, CA rotation, ingress or production.")
     finally:
         for resource_id, name in ((es, es_name), (generator, generator_name)):
             if resource_id:
@@ -197,7 +203,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] not in ([], ["--clients"]):
+            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients]")
+        main(with_clients=bool(sys.argv[1:]))
     except Exception as error:
         print(f"SECURITY DRILL FAILED: {error}", file=sys.stderr)
         sys.exit(1)

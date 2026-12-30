@@ -35,6 +35,10 @@ class AlertSafetyBaselineTests(unittest.TestCase):
         self.assertIn("increase(elastiflix_archive_event_rejected_total[5m])", rules)
         self.assertIn("increase(elastiflix_archive_dispatch_failures_total[5m])", rules)
         self.assertIn("elastiflix_archive_event_stalled == 1", rules)
+        self.assertIn("alert: ElastiflixArchiveBrokerReconnectFailure", rules)
+        self.assertIn("alert: ElastiflixArchiveBrokerReconnectStalled", rules)
+        self.assertIn("increase(elastiflix_archive_broker_failures_total[5m])", rules)
+        self.assertIn("elastiflix_archive_broker_stalled == 1", rules)
 
     def test_teardown_runbooks_do_not_instruct_bulk_or_unreviewed_volume_deletion(self):
         for name in ("eks-day.md", "phase-7-finops-demo-cost-controls.md"):

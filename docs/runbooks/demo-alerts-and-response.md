@@ -38,3 +38,5 @@ The backend exposes term-free per-process counters for legacy publish attempts, 
 ### Opt-in archive mode signals
 
 Candidate rules also report archive buffer rejections, dispatch retries and a stalled worker. Accepted events are initially volatile, and a confirmed dispatch is not a consumer acknowledgement or a retention guarantee. Counters reset on restart and may miss loss before the next scrape. Investigate storage and broker availability without exposing terms or credentials; preserve the queue, archive and state. A shutdown drain can time out, and a local empty buffer is not authorization to destroy resources. These rules, email routing, replay and 30-day retention are not deployed or verified.
+
+Archive-mode candidate signals include broker connection failures and a stalled reconnect/cleanup. A retrying connection or a locally connected channel does not prove durable publication or replay. The legacy broker path does not automatically reconnect. These rules have not been deployed or delivered.

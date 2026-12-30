@@ -13,6 +13,7 @@ import { createSearchAdmission } from "./searchAdmission.js";
 import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
+import { createEventBrokerSupervisor } from "./eventBrokerSupervisor.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -101,6 +102,7 @@ let rabbitConnection = null;
 // invalid/incomplete archive configuration never falls back to legacy events.
 const eventMode = process.env.SEARCH_EVENT_MODE || "legacy";
 let archiveRuntime = null;
+let archiveSupervisor = null;
 async function connectRabbitMQ() {
   const url = rabbitmqUrl();
   if (!url) {
@@ -116,48 +118,36 @@ async function connectRabbitMQ() {
       healthy = false;
       log.error({ event: "rabbitmq_connection_error", error: "operation_failed" });
       rabbitChannel = null;
-      if (channel) archiveRuntime?.detach(channel);
     });
     connection.on("close", () => {
       healthy = false;
       log.error({ event: "rabbitmq_connection_closed" });
       rabbitChannel = null;
       if (rabbitConnection === connection) rabbitConnection = null;
-      if (channel) archiveRuntime?.detach(channel);
     });
-    channel = eventMode === "archive" ? await connection.createConfirmChannel() : await connection.createChannel();
+    channel = await connection.createChannel();
     channel.on("error", () => {
       healthy = false;
       log.error({ event: "rabbitmq_channel_error", error: "operation_failed" });
       if (rabbitChannel === channel) rabbitChannel = null;
-      archiveRuntime?.detach(channel);
     });
     channel.on("close", () => {
       healthy = false;
       log.error({ event: "rabbitmq_channel_closed" });
       if (rabbitChannel === channel) rabbitChannel = null;
-      archiveRuntime?.detach(channel);
     });
-    if (eventMode === "archive") {
-      // Passive existence check only: never declare or alter the versioned
-      // queue here. Queue durability and policy need independent validation.
-      await channel.checkQueue("search_events_v2");
-      if (healthy && archiveRuntime) archiveRuntime.attach(channel);
-    } else {
-      await channel.assertQueue("search_events", {
-        durable: true,
-        arguments: {
-          "x-message-ttl": 1000 * 60 * 60 * 24,
-          "x-max-length": 10000,
-          "x-overflow": "drop-head",
-        },
-      });
-      if (healthy) rabbitChannel = channel;
-    }
+    await channel.assertQueue("search_events", {
+      durable: true,
+      arguments: {
+        "x-message-ttl": 1000 * 60 * 60 * 24,
+        "x-max-length": 10000,
+        "x-overflow": "drop-head",
+      },
+    });
+    if (healthy) rabbitChannel = channel;
     if (healthy) log.info({ event: "rabbitmq_connected" });
   } catch {
     log.error({ event: "rabbitmq_fail", error: "operation_failed" });
-    if (channel) archiveRuntime?.detach(channel);
     if (rabbitConnection === connection) rabbitConnection = null;
     try { void connection?.close?.()?.catch(() => {}); } catch { /* cleanup best effort */ }
   }
@@ -185,7 +175,17 @@ async function initializeEventDelivery() {
     const store = createS3EventArchiveStore({client, PutObjectCommand, HeadObjectCommand, bucket, kmsKeyId, expectedBucketOwner});
     archiveRuntime = createEventArchiveRuntime({store});
     archiveRuntime.start();
-    await connectRabbitMQ();
+    const url = rabbitmqUrl();
+    if (!url) {
+      log.error({event: "event_archive_broker_unconfigured", error: "configuration_invalid"});
+      return;
+    }
+    archiveSupervisor = createEventBrokerSupervisor({
+      connect: () => amqp.connect(url),
+      attach: channel => archiveRuntime.attach(channel),
+      detach: channel => archiveRuntime.detach(channel),
+    });
+    archiveSupervisor.start();
   } catch {
     log.error({event: "event_archive_start_failed", error: "operation_failed"});
   }
@@ -296,6 +296,15 @@ function renderMetrics() {
     "# HELP elastiflix_archive_event_dispatched_total Events archived then broker-confirmed by the local worker; not consumer completion",
     "# TYPE elastiflix_archive_event_dispatched_total counter",
     `elastiflix_archive_event_dispatched_total ${archiveRuntime?.status().worker.buffer?.delivered ?? 0}`,
+    "# HELP elastiflix_archive_broker_connected Whether the archive broker supervisor has an active checked channel",
+    "# TYPE elastiflix_archive_broker_connected gauge",
+    `elastiflix_archive_broker_connected ${archiveSupervisor?.status().active ? 1 : 0}`,
+    "# HELP elastiflix_archive_broker_stalled Whether an archive broker connection or cleanup is stalled",
+    "# TYPE elastiflix_archive_broker_stalled gauge",
+    `elastiflix_archive_broker_stalled ${archiveSupervisor?.status().stalled ? 1 : 0}`,
+    "# HELP elastiflix_archive_broker_failures_total Archive broker connection or channel failures in this process",
+    "# TYPE elastiflix_archive_broker_failures_total counter",
+    `elastiflix_archive_broker_failures_total ${archiveSupervisor?.status().failures ?? 0}`,
     "# HELP elastiflix_archive_event_stalled Whether the archive worker reports a stalled operation",
     "# TYPE elastiflix_archive_event_stalled gauge",
     `elastiflix_archive_event_stalled ${archiveRuntime?.status().worker.stalled ? 1 : 0}`,
@@ -474,6 +483,7 @@ async function shutdown(signal) {
   // On timeout, pending unarchived events remain at risk when the process exits.
   if (archiveRuntime) {
     const drain = await drainEventArchiveRuntime({runtime: archiveRuntime});
+    archiveSupervisor?.stop();
     const result = archiveRuntime.stop();
     log.info({event: "event_archive_stopped", drain_state: drain.state,
       pending: result.buffer?.pending ?? -1, in_flight: result.inFlight});

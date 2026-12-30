@@ -187,6 +187,23 @@ spec:
             summary: Archive worker is stalled
             description: An event operation has not completed within its local stall threshold. Investigate before teardown; an in-flight operation is not cancelled.
             runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        - alert: ElastiflixArchiveBrokerReconnectFailure
+          expr: sum(increase(elastiflix_archive_broker_failures_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Archive broker connection failed
+            description: The archive-mode broker supervisor is reconnecting. Search remains available; buffered events may be lost before archival or require replay.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        - alert: ElastiflixArchiveBrokerReconnectStalled
+          expr: elastiflix_archive_broker_stalled == 1
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Archive broker connection or cleanup is stalled
+            description: The supervisor will not start an overlapping connection while an attempt or cleanup is hung. Investigate before teardown.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
         - alert: ElastiflixBackendHighLatency
           expr: |
             histogram_quantile(

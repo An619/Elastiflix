@@ -1,6 +1,6 @@
 # Phase 0 — owner review and remaining decisions
 
-**Status: in progress.** This is a discussion guide, not threat-model approval, acceptance of residual risks, a production release, or authorization to create/change AWS resources or spend money. Zero risk, zero outage and zero data loss cannot be guaranteed. The owner previously approved the availability and recovery figures as starting objectives, not demonstrated results or acceptance of remaining risk.
+**Status: limited Phase 0 planning sign-off granted.** This discussion guide is not acceptance of residual risks, a production release, or authorization to create/change AWS resources or spend money. Zero risk, zero outage and zero data loss cannot be guaranteed. The owner previously approved the availability and recovery figures as starting objectives, not demonstrated results or acceptance of remaining risk.
 
 ## Threat-model discussion
 
@@ -53,3 +53,11 @@ The owner reports `us-east-2` counts of 0 classic load balancers, 0 CloudWatch l
 ### Owner agreement: risk plan
 
 The owner agreed to use the discussed Phase 0 risk plan: private authenticated TLS-protected Elasticsearch before public demonstration; fail-open search with planned durable event storage and loss monitoring; separate data/state protection and isolated recovery; monitoring and recovery for single-NAT/single-account failure domains; removal of raw search terms from new logs/events; and email notifications with retained-resource cost review. These are planning decisions, not evidence of implemented or tested controls. Risks remain open; this agreement is not blanket acceptance of residual risk, authorization for deployment/spending, or explicit Phase 0 sign-off. A no-loss/no-outage guarantee is not established.
+
+### Owner clarifications: budget and Ohio secrets
+
+The owner clarified that "budget validated" referred to the **$50/month target**, not a report that an AWS Budget is configured or email delivery is tested. The owner also confirmed that both of the previously reported Secrets Manager secrets in `us-east-2` belong to Elastiflix. Their values and names were not collected; preserve both. Their function, access, cost, lifecycle and recoverability have not been independently verified. No resource change or spending was authorized.
+
+### Owner sign-off
+
+The owner explicitly approved closing Phase 0 as a limited planning baseline: partial Ohio inventory and planning candidate `4eb0d47` are recorded, with full inventory and the production-release baseline deferred as later gates. This does not waive those gates for deployment, accept residual risks, authorize AWS spending or deployment, or approve a merge to main.

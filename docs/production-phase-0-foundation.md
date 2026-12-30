@@ -1,6 +1,6 @@
 # Production Phase 0 — Requirements and architecture foundation
 
-**Status:** In progress — proposed design and risk register prepared; owner decisions and approval outstanding.
+**Status:** Owner approved a limited Phase 0 planning baseline. Full inventory and production-release evidence are deferred later-phase gates, not waived; risks remain open. See [sign-off and limitations](phase-0-decision-and-exit-review.md). No AWS spending, deployment or main merge was authorized.
 
 **Review date:** 2026-11-27
 

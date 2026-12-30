@@ -1,6 +1,6 @@
 # Phase 0 — operational targets, baseline and threat model
 
-**Status: draft for owner review.** The $50/month budget and ownership are confirmed. The user approved the proposed availability and recovery targets as starting objectives; they are not demonstrated capabilities or guarantees. The user owns security review, operations/on-call, backups, costs, alerts and release approval. Only a partial, owner-reported read-only AWS inventory has been collected; no complete inventory, Terraform plan, recovery drill, security assessment, or deployment was performed. No cloud spending, exposure, teardown or deployment is authorized by this document.
+**Status: owner-approved limited Phase 0 planning baseline; not approved for deployment.** The $50/month budget and ownership are confirmed. The user approved the proposed availability and recovery targets as starting objectives; they are not demonstrated capabilities or guarantees. The user owns security review, operations/on-call, backups, costs, alerts and release approval. Only a partial, owner-reported read-only AWS inventory has been collected; no complete inventory, Terraform plan, recovery drill, security assessment, or deployment was performed. No cloud spending, exposure, teardown or deployment is authorized by this document.
 
 ## 1. Budget and operating model
 
@@ -74,7 +74,7 @@ Assets: search availability; potentially sensitive search terms and event record
 
 ## 5. Phase 0 review gate
 
-Prepared: owner and $50/month scope, candidate objectives, repository baseline and threat model. Still required: owner review and acceptance of residual risks; peak load/latency and data classification decisions; live read-only inventory and a reviewed immutable release baseline; practical recovery/availability evidence in later phases; explicit Phase 0 sign-off. Phase 0 remains **in progress** until its documented exit evidence is met. The approved starting objectives may need revision after cost and feasibility tests; changes require owner agreement.
+The owner explicitly approved a limited Phase 0 planning sign-off with partial Ohio inventory, the $50 target and `4eb0d47` as a planning candidate. Full inventory and a reviewed production release are deferred to later release gates, not satisfied or waived for deployment. Open threat-model risks and implementation/testing remain; no residual risk, AWS spending, deployment or merge to main was approved. Objectives may need revision after cost and feasibility tests; changes require owner agreement.
 
 ### Local implementation progress
 
@@ -161,3 +161,9 @@ The owner agreed to use the discussed risk plan with risks remaining open until 
 ### Offline test refresh
 
 The local branch passed 138 Python tests with the pinned script dependencies, 75 backend Node tests, the mocked snapshot shell tests, and the committed-dashboard consistency check. These tests do not run AWS, Kubernetes, Docker or Terraform. Elasticsearch authentication/TLS integration, real email delivery, production event retention and AWS restore are not established by these results. The inventory helper was restricted to Ohio after the owner requested Ohio-only checks; no other region is queried by that helper.
+
+The owner clarified that the validated budget was the **$50/month target**; an active AWS Budget and tested email notifications remain unverified. The owner confirmed both Secrets Manager secrets reported in Ohio belong to Elastiflix. Their names/values were not examined; preserve both. Their actual function, access, ongoing costs and recoverability remain unverified. This is not approval for AWS changes or spending.
+
+### Limited Phase 0 planning sign-off
+
+The owner explicitly approved the recommended limited planning sign-off. Phase 0 planning is complete under this narrowed scope only. Ohio inventory is partial, the $50 budget is a target rather than a cap, actual email delivery is unverified, and `4eb0d47` is a candidate planning baseline rather than a production release. Full inventory, AWS security, event durability, backups/restores, load and cost feasibility remain later-phase gates. Existing secrets and state are to be preserved; no residual risks were accepted and no deployment, spending or main merge was authorized.

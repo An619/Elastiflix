@@ -21,8 +21,8 @@ This tracker is a plan, not a claim that controls are deployed or verified. Exis
 
 | Phase | Outcome | Status | Dependencies | Evidence / owner |
 |---|---|---|---|---|
-| 0 | Agree production requirements and baseline | In progress | Product and operator decisions | [Foundation](production-phase-0-foundation.md); [cost and recovery draft](production-phase-0-cost-and-recovery.md); user owns cost, alerts and production approval |
-| 1 | Secure access, identity, secrets and traffic | Not started | Phase 0 decisions | Unassigned |
+| 0 | Agree production requirements and baseline | **Complete — limited planning sign-off** | Product and operator decisions | [Owner sign-off and deferred gates](phase-0-decision-and-exit-review.md); not production approval |
+| 1 | Secure access, identity, secrets and traffic | In progress — static baseline and design | Phase 0 planning decisions | [Phase 1 security plan](security/phase-1-security-implementation-plan.md); owner |
 | 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); [architecture review](security/backup-architecture-review.md); no AWS restore test |
 | 3 | Remove critical single points of failure | Not started | Phase 0 objectives; Phase 2 recovery design | Unassigned |
 | 4 | Harden application and dependency failures | Not started | Phase 0; coordinate with Phases 1 and 3 | Unassigned |
@@ -42,7 +42,7 @@ Phases can overlap where safe. Phase 7 is the release gate; a phase is not verif
 - [ ] Confirm Redis has no unique data before treating it as disposable, as selected by the owner. Search events should be retained for 30 days, with fail-open search and acknowledged pre-durability loss risk; exact scope, privacy and delivery semantics remain open.
 - [ ] Write threat model, risk register, release criteria and approval process; record decisions in a reviewed ADR or this tracker.
 
-**Exit evidence:** approved requirements and threat model, named owners, release baseline, environment inventory, and measurable acceptance criteria. Current [Phase 0 decision and exit review](phase-0-decision-and-exit-review.md) records the remaining blockers and planning defaults; Phase 0 is not complete. See the [operational targets, baseline and threat model](production-phase-0-operational-baseline.md) for owner-approved starting objectives and remaining verification.
+**Limited planning sign-off:** The owner approved completion of Phase 0 planning with partial Ohio-only inventory and commit `4eb0d47` as a planning candidate, not an approved deployment release. The original full-inventory and reviewed production-release criteria remain **unchecked and deferred**, not met or waived for deployment. The unchecked items above continue as required later-phase work. No residual risks were accepted, and no AWS spending, deployment or main merge was authorized. See [owner sign-off and deferred gates](phase-0-decision-and-exit-review.md).
 
 ## Phase 1 — Security, identity and network access
 

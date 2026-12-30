@@ -1,6 +1,6 @@
 # Phase 0 — decision and exit review
 
-**Status: IN PROGRESS / NO GO for public deployment.** This document makes practical planning choices where the owner requested a senior DevOps recommendation; it does not invent AWS evidence, accept residual risk for the owner, approve a release, authorize spending, or claim Phase 0 is complete. A separate owner security review and explicit Phase 0 sign-off remain necessary. Zero risk, zero downtime and zero data loss cannot be guaranteed.
+**Status: PHASE 0 PLANNING BASELINE SIGNED OFF / NO GO for public deployment.** The owner explicitly approved a limited planning sign-off after reviewing the agreed risk plan, the partial Ohio inventory, the $50 monthly target, the offline test evidence and planning candidate commit `4eb0d47`. The original full-inventory and reviewed production-release exit criteria are deferred to later release gates, not satisfied or waived for deployment. This approval does not accept residual risk, approve a production release, authorize spending or deployment, or permit a merge to main. Zero risk, zero downtime and zero data loss cannot be guaranteed.
 
 ## Working decisions for implementation planning
 
@@ -54,6 +54,6 @@ Use proposed actual/forecast budget notifications at $25, $40 and $50 only after
 | Measurable load and cost scenario | Draft protocol and labeled sensitivity examples | Review the protocol; obtain current regional pricing and complete account-wide cost inputs before paid work. Actual monthly run count is unknown. |
 | Existing environment inventory | Partial owner-reported `us-east-2` counts and one versioned state bucket | Complete read-only account/region and billing inventory without exposing secrets or state; preserve existing bucket. The [inventory runbook](runbooks/aws-read-only-baseline.md) lists safe starting checks. |
 | Release baseline | Not approved | Review local changes and tests, reconcile dependencies, commit only authorized files on this branch, and record the exact reviewed commit/configuration. No merge to main until all phases are complete. |
-| Explicit owner sign-off | Missing | Owner signs off only after reviewing completed evidence and open risks. No assumed acceptance. |
+| Explicit owner sign-off | **Granted for limited Phase 0 planning baseline** | Full inventory and approved production release remain deferred release gates; risks remain open. No AWS deployment, spending, residual-risk acceptance or main merge is authorized. |
 
-The local snapshot, logging and dashboard changes are work in progress, not an approved deployment. Actual AWS security controls, real archive and backup restore tests, load and resilience tests belong to later implementation/validation phases and must not be claimed from this planning document. Phase 0 cannot honestly be declared complete until its documented exit evidence is met.
+The local snapshot, logging and dashboard changes are work in progress, not an approved deployment. Actual AWS security controls, real archive and backup restore tests, load and resilience tests belong to later implementation/validation phases and must not be claimed from this planning document. Phase 0 planning is complete only under the explicitly narrowed scope above; original full inventory and production release evidence remain unmet and must be completed at later gates before production.

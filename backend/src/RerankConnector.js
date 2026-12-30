@@ -1,13 +1,7 @@
 import ElasticsearchAPIConnector from "@elastic/search-ui-elasticsearch-connector";
+import { elasticsearchConnectorOptions } from "./elasticsearchConnectorOptions.js";
 
-const RerankConnector = new ElasticsearchAPIConnector({
-  host: process.env.ES_HOST || "http://localhost:9200",
-  index: process.env.ES_INDEX || "elastiflix-movies",
-  apiKey: process.env.ES_API_KEY,
-  connectionOptions: {
-    requestTimeout: 30000  
-  }
-},(requestBody, requestState, queryConfig) => {
+const RerankConnector = new ElasticsearchAPIConnector(elasticsearchConnectorOptions({ timeoutMs: 30000 }),(requestBody, requestState, queryConfig) => {
 
     if (!requestState.searchTerm) return requestBody;
 

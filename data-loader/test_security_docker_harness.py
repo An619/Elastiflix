@@ -84,6 +84,20 @@ class SecurityDrillTests(unittest.TestCase):
                            "elastiflix.disposable-security-test=" + "1" * 32, "https://test", None, "auth", "revoked")
         adapter.docker.assert_not_called()
 
+    def test_probe_diagnostic_only_outputs_safe_classification(self):
+        cases = [
+            (SimpleNamespace(returncode=0, stdout='{"status":"green","timed_out":false}\n200', stderr="secret"), "expected_fields=yes, healthy=yes"),
+            (SimpleNamespace(returncode=60, stdout="synthetic-secret\n000", stderr="synthetic-secret"), "expected_fields=no, healthy=no"),
+            (SimpleNamespace(returncode=1, stdout="synthetic-secret", stderr="synthetic-secret"), "http=unknown"),
+        ]
+        for response, expected in cases:
+            output = io.StringIO()
+            with self.subTest(expected=expected), patch.object(probe.subprocess, "run", return_value=response), contextlib.redirect_stdout(output):
+                probe.diagnostic("synthetic-container")
+            self.assertIn(expected, output.getvalue())
+            self.assertNotIn("synthetic-secret", output.getvalue())
+            self.assertNotIn("Authorization", output.getvalue())
+
     def test_probe_drill_requires_label_and_tests_synthetic_denials(self):
         suffix = "1" * 32
         commands, outcomes = [], iter([0, 1, 0, 1])
@@ -94,6 +108,13 @@ class SecurityDrillTests(unittest.TestCase):
             if args[0] == "cp" and args[1].endswith(":/tmp/wrong.zip"):
                 with zipfile.ZipFile(args[2], "w") as archive:
                     archive.writestr("wrong-ca/wrong-ca.crt", b"wrong-ca")
+            elif args[0] == "cp":
+                source = Path(args[1])
+                if source.is_dir():
+                    self.assertEqual((source / "authorization").read_bytes(), b"Authorization: ApiKey good-synthetic\n")
+                    self.assertNotIn(b"\r", (source / "check.sh").read_bytes())
+                elif source.name == "authorization":
+                    self.assertIn(source.read_bytes(), (b"Authorization: ApiKey good-synthetic\n", b"Authorization: ApiKey old-synthetic\n"))
             return ""
         keys = iter([{"id": "good-id", "encoded": "good-synthetic"}, {"id": "old-id", "encoded": "old-synthetic"}])
         def request(url, context, method="GET", payload=None, authorization=None):
@@ -109,6 +130,7 @@ class SecurityDrillTests(unittest.TestCase):
                                   expect_status=drill.expect_status, expect_tls_failure=MagicMock())
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as folder, patch.object(probe.subprocess, "run", side_effect=process), \
+             patch.object(Path, "write_text", side_effect=AssertionError("probe files must use binary mode")), \
              patch.object(probe.ssl, "create_default_context", return_value=object()), contextlib.redirect_stdout(output):
             probe.run(adapter, Path(folder), b"trusted-ca", "b" * 64, suffix,
                       "elastiflix.disposable-security-test=" + suffix, "https://test", None, "auth")

@@ -130,11 +130,11 @@ The repository contains a **candidate, not deployed** `scripts/elasticsearch-sec
 
 The optional `--probe` extension creates a synthetic monitoring-only key and verifies it cannot read the synthetic movie index or administer security. It copies the candidate and synthetic files **only into the label-verified disposable Elasticsearch container**, then checks successful readiness, revoked-key denial and wrong-CA denial; the harness independently verifies the credential and TLS failures. A separate uniquely labeled test certificate generator is removed by ID. The parent disposes of the test Elasticsearch container. The API-key header, certificates and raw Docker output must not be shared.
 
-The shell's offline tests pass on POSIX Python; the Docker extension has **not yet been run**. It does not prove Kubernetes probe behavior, certificate expiry, rotation, liveness, real credentials, multi-node health, ingress, AWS or production identity scope. A `monitor` cluster privilege was sufficient as a proposed synthetic role; its minimum scope has not been established.
+The first owner Docker run at `5010b69` passed the baseline checks and all 24 mocked harness tests, but the probe failed its initial readiness check; no cleanup failure was reported. A likely Windows-specific cause was identified: the harness wrote synthetic Authorization headers in text mode, which can translate LF into CRLF, while the Linux probe deliberately rejects CR. The harness now writes LF bytes explicitly and includes sanitized diagnostic flags; the fix has not yet been verified with Docker. The shell's offline tests pass on POSIX Python. It does not prove Kubernetes probe behavior, certificate expiry, rotation, liveness, real credentials, multi-node health, ingress, AWS or production identity scope. A `monitor` cluster privilege was sufficient as a proposed synthetic role; its minimum scope has not been established.
 
 ```bash
 python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v
 python data-loader/integration-security-docker.py --probe
 ```
 
-Run from the repository root with Docker Desktop running and backend dependencies installed. It may download an image. Share only PASS lines or the sanitized failure line; inspect only specifically named disposable test resources if cleanup reports failure.
+Run from the repository root with Docker Desktop running and backend dependencies installed. It may download an image. Share only PASS lines, the fixed-format `Probe diagnostic` line if present, or the sanitized failure line; inspect only specifically named disposable test resources if cleanup reports failure.

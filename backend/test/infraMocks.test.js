@@ -135,13 +135,20 @@ describe("Backend with Redis + RabbitMQ (mocked)", () => {
     const lines = [];
     process.stdout.write = function (chunk) { lines.push(String(chunk)); return true; };
     try {
-      const hit = { searchTerm: "synthetic-hit-private", current: "synthetic-hit-private" };
+      const hit = { searchTerm: "synthetic-hit-private", current: 1 };
       store.set(cacheKeyFor(hit, {}), JSON.stringify({ results: [], totalResults: 0 }));
       assert.equal((await request(app).post("/api/search").send({ state: hit, queryConfig: {} })).status, 200);
-      const miss = { searchTerm: "synthetic-miss-private", current: "synthetic-miss-private" };
+      const miss = { searchTerm: "synthetic-miss-private", current: 1 };
       assert.equal((await request(app).post("/api/search").send({ state: miss, queryConfig: {} })).status, 200);
+      const injected = { searchTerm: "synthetic-injected-private", current: "synthetic-injected-private" };
+      store.set(cacheKeyFor(injected, {}), JSON.stringify({ results: [], totalResults: 0 }));
+      const before = metrics.cacheHits;
+      const sentBefore = sentMessages.length;
+      assert.equal((await request(app).post("/api/search").send({ state: injected, queryConfig: {} })).status, 400);
+      assert.equal(metrics.cacheHits, before, "reject before accessing cached search");
+      assert.equal(sentMessages.length, sentBefore, "reject before publishing events");
     } finally { process.stdout.write = original; }
-    assert.doesNotMatch(lines.join(""), /synthetic-(hit|miss)-private/);
+    assert.doesNotMatch(lines.join(""), /synthetic-(hit|miss|injected)-private/);
     assert.ok(lines.some((line) => line.includes('"cache_hit":true')));
   });
 

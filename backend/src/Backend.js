@@ -8,6 +8,7 @@ import SemanticConnector from "./SemanticConnector.js";
 import HybridConnector from "./HybridConnector.js";
 import { log, logged } from "./logger.js";
 import { secretValue } from "./secretValue.js";
+import { validateSearchRequest } from "./searchRequestValidation.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -26,7 +27,15 @@ if (process.env.LOCAL) {
     })
   );
 }
-app.use(express.json());
+// Reject oversized or malformed JSON with a fixed response; never echo input.
+app.use(express.json({ limit: "32kb" }));
+app.use((error, req, res, next) => {
+  if (error?.type === "entity.too.large") return res.status(413).json({ error: "request_too_large" });
+  if (error?.type === "entity.parse.failed") return res.status(400).json({ error: "invalid_json" });
+  if (["charset.unsupported", "encoding.unsupported"].includes(error?.type)) return res.status(415).json({ error: "unsupported_encoding" });
+  if (["request.aborted", "request.size.invalid"].includes(error?.type)) return res.status(400).json({ error: "invalid_request" });
+  next(error);
+});
 
 // --- URL helpers: passwords come from mounted Secret files, not env vars ---
 function redisUrl(readSecretFile) {
@@ -305,12 +314,12 @@ const cachedSearch = async (req, res, next) => {
   next();
 };
 
-app.post("/api/search", cachedSearch, logged("lexical", (s, q) => SearchConnector.onSearch(s, q)));
-app.post("/api/rerank/search", logged("rerank", (s, q) => RerankConnector.onSearch(s, q)));
-app.post("/api/semantic/search", logged("semantic", (s, q) => SemanticConnector.onSearch(s, q)));
-app.post("/api/hybrid/search", logged("hybrid", (s, q) => HybridConnector.onSearch(s, q)));
+app.post("/api/search", validateSearchRequest(), cachedSearch, logged("lexical", (s, q) => SearchConnector.onSearch(s, q)));
+app.post("/api/rerank/search", validateSearchRequest(), logged("rerank", (s, q) => RerankConnector.onSearch(s, q)));
+app.post("/api/semantic/search", validateSearchRequest(), logged("semantic", (s, q) => SemanticConnector.onSearch(s, q)));
+app.post("/api/hybrid/search", validateSearchRequest(), logged("hybrid", (s, q) => HybridConnector.onSearch(s, q)));
 
-app.post("/api/autocomplete", async (req, res) => {
+app.post("/api/autocomplete", validateSearchRequest(true), async (req, res) => {
   const { state = {}, queryConfig = {} } = req.body ?? {};
   try {
     res.json(await SearchConnector.onAutocomplete(state, queryConfig));

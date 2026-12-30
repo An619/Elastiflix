@@ -22,7 +22,7 @@ This tracker is a plan, not a claim that controls are deployed or verified. Exis
 | Phase | Outcome | Status | Dependencies | Evidence / owner |
 |---|---|---|---|---|
 | 0 | Agree production requirements and baseline | **Complete — limited planning sign-off** | Product and operator decisions | [Owner sign-off and deferred gates](phase-0-decision-and-exit-review.md); not production approval |
-| 1 | Secure access, identity, secrets and traffic | In progress — static baseline and design | Phase 0 planning decisions | [Phase 1 security plan](security/phase-1-security-implementation-plan.md); owner |
+| 1 | Secure access, identity, secrets and traffic | In progress — local TLS drill passed; staging and other controls pending | Phase 0 planning decisions | [Phase 1 security plan](security/phase-1-security-implementation-plan.md); owner |
 | 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); [architecture review](security/backup-architecture-review.md); no AWS restore test |
 | 3 | Remove critical single points of failure | Not started | Phase 0 objectives; Phase 2 recovery design | Unassigned |
 | 4 | Harden application and dependency failures | Not started | Phase 0; coordinate with Phases 1 and 3 | Unassigned |

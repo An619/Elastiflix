@@ -29,6 +29,8 @@ python scripts/check-elasticsearch-security.py
 
 The test suite should pass; the **current repository baseline is expected to report NOT READY and exit 1** until a coordinated secure implementation changes those manifests. Do not alter existing workloads merely to make a static check green.
 
+The [access and risk matrix](phase-1-access-and-risk-matrix.md) captures current exposure, intended identities and outstanding negative tests.
+
 ## Required Phase 1 exit evidence
 
 - Access matrix with anonymous search and authorized admin behavior; isolated tests proving wrong/absent credentials are denied, least-privilege accounts cannot exceed scope and trusted authorized flows work.
@@ -50,4 +52,10 @@ Before deployment: review all connector modes against real Elasticsearch, verify
 
 ## Laptop Docker handoff
 
-The newly written [local security drill](../runbooks/phase-1-local-security-drill.md) is ready for an owner-run Docker test but has **not** been executed here. It targets only a disposable single-node Elasticsearch instance with synthetic data and credentials; its documented limitations mean it cannot close Phase 1. The owner should report sanitized PASS lines or the sanitized failure line; no credentials or Docker environment output.
+The owner reported a successful [local Docker security drill](../runbooks/phase-1-local-security-drill.md): anonymous and invalid credentials were denied, wrong CA and hostname rejected, the actual Search UI connector and custom TLS transport searched the synthetic Elasticsearch 9.1 node, and the scoped reader and synthetic API-key rotation checks passed. The helper tests also passed; cleanup reported no failure. This is owner-reported evidence from a disposable single-node instance, not a live staging or production test. Its documented limitations mean it cannot close Phase 1.
+
+## Backend dependency audit follow-up
+
+The owner's `npm ci` reported five moderate findings. A subsequent local audit identified these in development dependencies: `nodemon`, `c8`, `test-exclude`, `glob` and `minimatch`. The production dependency-only audit (`npm audit --omit=dev`) reported zero findings at the time of the check; this does not cover image OS packages or future advisories. The production Dockerfile installs with `--omit=dev`, whereas the development Dockerfile includes development packages.
+
+The lockfile was updated within the existing `nodemon` version range to 3.1.15, reducing the full audit to four moderate development-tool findings. Clean install, backend tests and coverage tests passed locally on Node 22. The updated development-only minimatch declares support for Node 20 or >=22, not Node 21; that dev-dependency compatibility distinction needs review against the backend package's broader >=20 engine declaration. Remaining findings involve the `c8` / `test-exclude` glob-matching chain; do not process untrusted file patterns through those developer tools. Do not blindly run `npm audit fix --force`: its proposed major update changes supported Node versions and must be evaluated for remaining transitive advisories and compatibility. Track and resolve or explicitly review those findings before release; the audit result is point-in-time, not a security guarantee.

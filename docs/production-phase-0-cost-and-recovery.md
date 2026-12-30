@@ -56,6 +56,12 @@ Monthly estimate = sum(actual billed hours per cluster × applicable hourly rate
 
 Use the table once for **each** three-hour session, adjusted for actual node/NAT/IP counts and billable lifetimes; add staging and production separately. They can be scheduled sequentially when simultaneous testing is not needed. Do not multiply by an invented monthly session count. Pricing budgets and alerts notify; they are not hard spending caps. Existing budgets, free-tier credits, AWS quotas, and live resources were not checked.
 
+### Minimum-use planning illustration
+
+The owner prefers the minimum practical number of sessions if everything works. For **comparison only**, use one staging session and one production demo session, sequential rather than overlapping, each running at least three hours. This is not a commitment to run either cluster every month, a limit on necessary retests, an authorization to create resources, or a guarantee that deployment and teardown fit inside three billable hours. If a test fails, investigate and plan any additional time rather than bypassing an exit criterion.
+
+Using the older, partial one-NAT illustration above without changing any assumptions, the six-hour subtotal is **2 × $1.176 = $2.352**, approximately **$2.35**, plus all omitted and retained-resource costs. Each additional three-hour session adds approximately $1.18 under those same unverified assumptions. This subtotal excludes the separately retained secrets, backups, state, storage outside the assumed runtime, taxes and other account-wide charges; it is neither a monthly estimate nor evidence the $50 account-wide target will be met. Rates, capacity, billable minimums, actual deployment/cleanup time, discounts, alerts and current Ohio account inventory must be checked before a costed execution plan is presented. Never destroy or alter retained resources merely to reach this illustration.
+
 ### Minimum-cost review before applying
 
 1. Re-measure memory/CPU and disk needs for the actual application, EKS system components and monitoring; do not reduce capacity below a proven working configuration merely because visitor count is low.

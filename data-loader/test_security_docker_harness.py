@@ -20,6 +20,9 @@ client_spec.loader.exec_module(clients)
 negative_spec = importlib.util.spec_from_file_location("negative_drill", ROOT / "data-loader/security_negative_clients.py")
 negative = importlib.util.module_from_spec(negative_spec)
 negative_spec.loader.exec_module(negative)
+rotation_spec = importlib.util.spec_from_file_location("rotation_drill", ROOT / "data-loader/security_rotation_drill.py")
+rotation = importlib.util.module_from_spec(rotation_spec)
+rotation_spec.loader.exec_module(rotation)
 
 
 class SecurityDrillTests(unittest.TestCase):
@@ -201,6 +204,84 @@ class SecurityDrillTests(unittest.TestCase):
         self.assertTrue(any(args[:3] == ["rm", "-f", "b" * 64] for args in seen))
         cleanup.assert_called_once()
         self.assertEqual(cleanup.call_args.args[0], ["docker", "rm", "-f", "a" * 64])
+
+    def test_rotation_refuses_unlabeled_container_before_stop(self):
+        seen = []
+        def docker(args, timeout=60):
+            seen.append(args)
+            return "wrong-label"
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier)
+        with self.assertRaisesRegex(RuntimeError, "not labeled"):
+            rotation.swap_certificates(adapter, "a" * 64, "1" * 32, "/synthetic")
+        self.assertTrue(all(args[0] != "stop" for args in seen))
+        with self.assertRaisesRegex(RuntimeError, "Invalid disposable test suffix"):
+            rotation.verify_owned(adapter, "a" * 64, "../not-safe")
+
+    def test_rotation_mock_checks_overlap_swap_and_rollback(self):
+        suffix = "1" * 32
+        es_id, generator_id = "a" * 64, "b" * 64
+        state = {"cert": b"old-synthetic-cert", "stopped": False, "staged": None, "transitions": []}
+        seen = []
+        def docker(args, timeout=60):
+            seen.append(list(args))
+            if args[0] == "inspect" and "--format" in args:
+                if "Config.Labels" in args[2]: return suffix
+                return "false" if state["stopped"] else "true"
+            if args[0] == "inspect":
+                return '[{"NetworkSettings":{"Ports":{"9200/tcp":[{"HostIp":"127.0.0.1","HostPort":"12345"}]}}}]'
+            if args[0] == "create": return generator_id
+            if args[0] == "cp" and args[1] == generator_id + ":/tmp/rotation.zip":
+                with zipfile.ZipFile(args[2], "w") as archive:
+                    archive.writestr("rotation-es/rotation-es.crt", b"new-synthetic-cert")
+                    archive.writestr("rotation-es/rotation-es.key", b"new-synthetic-private")
+                return ""
+            if args[0] == "stop":
+                self.assertEqual(args[-1], es_id)
+                state["stopped"] = True
+                state["transitions"].append("stop")
+                return ""
+            if args[0] == "cp":
+                self.assertTrue(state["stopped"])
+                self.assertTrue(args[2].startswith(es_id + ":" + rotation.CONFIG_DIR + "/"))
+                if args[2].endswith("http.crt"): state["staged"] = Path(args[1]).read_bytes()
+                return ""
+            if args[0] == "start":
+                if args[-1] == generator_id: return ""
+                self.assertEqual(args[-1], es_id)
+                state["cert"] = state["staged"]
+                state["stopped"] = False
+                state["transitions"].append(state["cert"])
+                return ""
+            raise AssertionError("Unexpected synthetic Docker command")
+        def request(url, context, method="GET", payload=None, authorization=None):
+            self.assertIn(state["cert"].decode(), context)
+            if url.endswith("/_doc/1"): return 200, {"_source": {"title": "Synthetic One"}}
+            return 200, {"cluster_name": "synthetic-cluster"}
+        def rejected(url, context):
+            self.assertNotIn(state["cert"].decode(), context)
+        adapter = SimpleNamespace(identifier=drill.identifier, docker=docker, local=drill.local, request=request,
+                                  expect_status=drill.expect_status, expect_tls_failure=rejected)
+        def process(args, **kwargs):
+            if args[0] == "node":
+                payload = __import__("json").loads(kwargs["input"])
+                self.assertIn(state["cert"].decode(), payload["ca"])
+                self.assertEqual(payload["apiKey"], "synthetic-private-api-key")
+                return SimpleNamespace(returncode=0, stdout="PASS: actual Search UI connector", stderr="")
+            self.assertEqual(args, ["docker", "rm", "-f", generator_id])
+            return SimpleNamespace(returncode=0)
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(rotation.ssl, "create_default_context", side_effect=lambda cadata: cadata), \
+             patch.object(rotation.subprocess, "run", side_effect=process), contextlib.redirect_stdout(output):
+            old_dir = Path(folder) / "security-certs"
+            old_dir.mkdir()
+            (old_dir / "http.crt").write_bytes(b"old-synthetic-cert")
+            (old_dir / "http.key").write_bytes(b"old-synthetic-private")
+            rotation.run(adapter, folder, b"old-synthetic-cert", es_id, "synthetic-cluster", suffix, "label=test", "synthetic-admin", "synthetic-private-api-key")
+        self.assertEqual(state["transitions"], ["stop", b"new-synthetic-cert", "stop", b"old-synthetic-cert"])
+        self.assertEqual(output.getvalue().count("PASS:"), 3)
+        self.assertNotIn("synthetic-private-api-key", output.getvalue())
+        self.assertNotIn("synthetic-private", output.getvalue())
 
     def test_unexpected_status_fails_closed(self):
         drill.expect_status(401, 401, "anonymous")

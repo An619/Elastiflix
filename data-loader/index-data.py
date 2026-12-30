@@ -3,8 +3,58 @@ import json
 import os
 import argparse
 import gzip
+import ssl
+from urllib.parse import urlsplit
 from elasticsearch import Elasticsearch, helpers
 from tqdm import tqdm
+
+# Only explicitly mounted files are accepted in secure mode. Kubernetes Secret
+# updates do not refresh this process: restart the job with overlapping access.
+API_KEY_FILE = "/run/secrets/elastiflix/loader-api-key"
+CA_FILE = "/run/secrets/elastiflix/elasticsearch-http-ca.crt"
+
+
+def elasticsearch_options(host, env=os.environ, read_file=None):
+    """Build loader client options; TLS mode never falls back to plaintext."""
+    mode = env.get("ES_SECURITY_MODE", "legacy")
+    if mode == "legacy":
+        # Compatibility only: existing demo loader remains insecure. Do not
+        # use for public demos, production or any sensitive dataset.
+        return {"hosts": host, "request_timeout": 300}
+    if mode != "tls":
+        raise ValueError("invalid loader Elasticsearch security mode")
+    try:
+        url = urlsplit(host)
+        valid = (url.scheme == "https" and bool(url.hostname) and url.username is None
+                 and url.password is None and url.path in ("", "/") and not url.query
+                 and not url.fragment and (url.port is None or 1 <= url.port <= 65535)
+                 and not any(c.isspace() or ord(c) < 32 for c in host))
+    except (TypeError, ValueError):
+        valid = False
+    if not valid or env.get("ES_API_KEY_FILE") != API_KEY_FILE or env.get("ES_CA_FILE") != CA_FILE:
+        raise ValueError("loader TLS requires HTTPS host and approved credential and CA mounts")
+
+    def default_reader(path, limit):
+        with open(path, "r", encoding="utf-8") as file:
+            return file.read(limit + 1)
+
+    read_file = read_file or default_reader
+    try:
+        key = read_file(API_KEY_FILE, 4096)
+        ca = read_file(CA_FILE, 65536)
+        if len(key) > 4096 or len(ca) > 65536:
+            raise ValueError("mount too large")
+        key = key.removesuffix("\n").removesuffix("\r")
+        if not key or any(not (c.isascii() and (c.isalnum() or c in "+/=")) for c in key):
+            raise ValueError("invalid key")
+        context = ssl.create_default_context(cadata=ca)
+        if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
+            raise ValueError("invalid TLS verification")
+    except (OSError, UnicodeError, ValueError, ssl.SSLError):
+        # No filenames, credentials or CA contents in exceptions.
+        raise ValueError("loader Elasticsearch TLS mounts invalid or unavailable") from None
+    return {"hosts": host, "request_timeout": 300, "api_key": key, "ssl_context": context}
+
 
 def actions_generator(movies_json, index_name):
     for movie in movies_json:
@@ -31,7 +81,7 @@ def main():
     parser.add_argument('--template_path', required=True)
     args = parser.parse_args()
 
-    es_client = Elasticsearch(hosts=args.es_host, request_timeout=300)
+    es_client = Elasticsearch(**elasticsearch_options(args.es_host))
 
     # Never replace an existing index in place: that can interrupt searches and
     # destroy the only current copy. Use a fresh index and a separately reviewed

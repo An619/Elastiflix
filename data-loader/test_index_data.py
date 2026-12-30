@@ -91,6 +91,57 @@ def load_module():
 mod = load_module()
 
 
+class LoaderSecurityOptionsTest(unittest.TestCase):
+    def setUp(self):
+        self.env = {"ES_SECURITY_MODE": "tls", "ES_API_KEY_FILE": mod.API_KEY_FILE, "ES_CA_FILE": mod.CA_FILE}
+        self.context = mock.Mock(check_hostname=True, verify_mode=mod.ssl.CERT_REQUIRED)
+        self.reader = mock.Mock(side_effect=lambda path, limit: "c3ludGhldGlj" if path == mod.API_KEY_FILE else "test-ca")
+
+    def test_tls_config_uses_only_fixed_mounts_and_verified_context(self):
+        with mock.patch.object(mod.ssl, "create_default_context", return_value=self.context) as context:
+            options = mod.elasticsearch_options("https://es.example:9200", self.env, self.reader)
+        self.assertEqual(options["api_key"], "c3ludGhldGlj")
+        self.assertIs(options["ssl_context"], self.context)
+        context.assert_called_once_with(cadata="test-ca")
+        self.assertEqual(self.reader.call_args_list, [mock.call(mod.API_KEY_FILE, 4096), mock.call(mod.CA_FILE, 65536)])
+        self.assertNotIn("verify_certs", options)  # no insecure override
+
+    def test_tls_rejects_unsafe_hosts_before_reading_secrets(self):
+        for host in ("http://es:9200", "https://u:p@es:9200", "https://es:99999", "https://es/a", "https://es/?x=1", "https://es/#x", "https://es:0", "https://es\n.example"):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                mod.elasticsearch_options(host, self.env, self.reader)
+        self.reader.assert_not_called()
+
+    def test_tls_rejects_wrong_or_missing_mount_selection(self):
+        for env in ({"ES_SECURITY_MODE": "tls"}, {**self.env, "ES_API_KEY_FILE": "/tmp/key"}, {**self.env, "ES_CA_FILE": "/tmp/ca"}, {**self.env, "ES_SECURITY_MODE": "TLS"}):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                mod.elasticsearch_options("https://es:9200", env, self.reader)
+        self.reader.assert_not_called()
+
+    def test_tls_rejects_missing_malformed_or_oversized_files_without_disclosing_contents(self):
+        for value in ("", "abc def", "x" * 4097):
+            with self.subTest(key=value[:8]), self.assertRaises(ValueError) as error:
+                mod.elasticsearch_options("https://es:9200", self.env, lambda path, size: value)
+            self.assertNotIn("abc def", str(error.exception))
+        for error in (OSError("sensitive path"), UnicodeError("sensitive bytes")):
+            with self.subTest(error=type(error)), self.assertRaisesRegex(ValueError, "mounts invalid or unavailable") as raised:
+                mod.elasticsearch_options("https://es:9200", self.env, mock.Mock(side_effect=error))
+            self.assertNotIn("sensitive", str(raised.exception))
+        with self.assertRaisesRegex(ValueError, "mounts invalid or unavailable"):
+            mod.elasticsearch_options("https://es:9200", self.env, lambda path, size: "key" if path == mod.API_KEY_FILE else "not a certificate")
+
+    def test_tls_rejects_unverified_context_and_oversized_ca(self):
+        self.context.check_hostname = False
+        with mock.patch.object(mod.ssl, "create_default_context", return_value=self.context), self.assertRaises(ValueError):
+            mod.elasticsearch_options("https://es:9200", self.env, self.reader)
+        with self.assertRaises(ValueError):
+            mod.elasticsearch_options("https://es:9200", self.env, lambda path, size: "key" if path == mod.API_KEY_FILE else "c" * 65537)
+
+    def test_legacy_remains_explicitly_insecure_compatibility(self):
+        self.assertEqual(mod.elasticsearch_options("http://example:9200", {}), {"hosts": "http://example:9200", "request_timeout": 300})
+
+
+
 class ActionsGeneratorTest(unittest.TestCase):
     def test_derives_user_score_from_vote_average(self):
         docs = list(mod.actions_generator([{"id": 1, "title": "A", "vote_average": 6.5}], "idx"))
@@ -151,6 +202,15 @@ def run_main(movies=None):
 
 
 class MainTest(unittest.TestCase):
+    def test_main_passes_security_options_to_client(self):
+        options = {"hosts": "https://synthetic.example", "request_timeout": 300, "api_key": "synthetic"}
+        fake = FakeElasticsearch(hosts="fake", request_timeout=300)
+        with mock.patch.object(mod, "elasticsearch_options", return_value=options) as factory, \
+             mock.patch.object(mod, "Elasticsearch", return_value=fake) as client:
+            run_main()
+        factory.assert_called_once_with("http://fake:9200")
+        client.assert_called_once_with(**options)
+
     def test_existing_index_is_never_deleted_or_recreated(self):
         FakeElasticsearch.exists_result = True
         try:

@@ -9,6 +9,7 @@ import HybridConnector from "./HybridConnector.js";
 import { log, logged } from "./logger.js";
 import { secretValue } from "./secretValue.js";
 import { validateSearchRequest } from "./searchRequestValidation.js";
+import { createSearchAdmission } from "./searchAdmission.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -314,22 +315,24 @@ const cachedSearch = async (req, res, next) => {
   next();
 };
 
-app.post("/api/search", validateSearchRequest(), cachedSearch, logged("lexical", (s, q) => SearchConnector.onSearch(s, q)));
-app.post("/api/rerank/search", validateSearchRequest(), logged("rerank", (s, q) => RerankConnector.onSearch(s, q)));
-app.post("/api/semantic/search", validateSearchRequest(), logged("semantic", (s, q) => SemanticConnector.onSearch(s, q)));
-app.post("/api/hybrid/search", validateSearchRequest(), logged("hybrid", (s, q) => HybridConnector.onSearch(s, q)));
+// Shared per-process cap covers actual connector work across all five modes.
+// Cache hits bypass the cap; client disconnect does not release active work.
+const admitSearch = createSearchAdmission(16);
+app.post("/api/search", validateSearchRequest(), cachedSearch, admitSearch(logged("lexical", (s, q) => SearchConnector.onSearch(s, q))));
+app.post("/api/rerank/search", validateSearchRequest(), admitSearch(logged("rerank", (s, q) => RerankConnector.onSearch(s, q))));
+app.post("/api/semantic/search", validateSearchRequest(), admitSearch(logged("semantic", (s, q) => SemanticConnector.onSearch(s, q))));
+app.post("/api/hybrid/search", validateSearchRequest(), admitSearch(logged("hybrid", (s, q) => HybridConnector.onSearch(s, q))));
 
-app.post("/api/autocomplete", validateSearchRequest(true), async (req, res) => {
+app.post("/api/autocomplete", validateSearchRequest(true), admitSearch(async (req, res) => {
   const { state = {}, queryConfig = {} } = req.body ?? {};
   try {
     res.json(await SearchConnector.onAutocomplete(state, queryConfig));
   } catch {
-    // The response middleware counts the resulting 5xx once; incrementing here
-    // as well would double-count the same failed request.
+    // The response middleware counts the resulting 5xx once.
     log.error({ event: "autocomplete_failed", error: "operation_failed" });
     res.status(500).json({ error: "autocomplete_failed" });
   }
-});
+}));
 
 // --- HEALTH CHECK FOR KUBERNETES ---
 app.get("/healthz", (req, res) => {

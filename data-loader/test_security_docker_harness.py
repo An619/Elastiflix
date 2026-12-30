@@ -23,6 +23,9 @@ negative_spec.loader.exec_module(negative)
 rotation_spec = importlib.util.spec_from_file_location("rotation_drill", ROOT / "data-loader/security_rotation_drill.py")
 rotation = importlib.util.module_from_spec(rotation_spec)
 rotation_spec.loader.exec_module(rotation)
+backend_spec = importlib.util.spec_from_file_location("backend_drill", ROOT / "data-loader/security_backend_drill.py")
+backend = importlib.util.module_from_spec(backend_spec)
+backend_spec.loader.exec_module(backend)
 
 
 class SecurityDrillTests(unittest.TestCase):
@@ -282,6 +285,109 @@ class SecurityDrillTests(unittest.TestCase):
         self.assertEqual(output.getvalue().count("PASS:"), 3)
         self.assertNotIn("synthetic-private-api-key", output.getvalue())
         self.assertNotIn("synthetic-private", output.getvalue())
+
+    def test_backend_context_copies_only_tracked_clean_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            backend.prepare_context(folder)
+            work = Path(folder)
+            self.assertTrue((work / "Dockerfile.prod").is_file())
+            self.assertEqual((work / "src/Backend.js").read_bytes(), (ROOT / "backend/src/Backend.js").read_bytes())
+            self.assertFalse((work / ".env").exists())
+            self.assertFalse((work / "node_modules").exists())
+            self.assertFalse((work / "secrets").exists())
+        with tempfile.TemporaryDirectory() as folder, patch.object(backend.subprocess, "run", side_effect=[
+            SimpleNamespace(returncode=1), SimpleNamespace(stdout=b"backend/src/Backend.js\0")
+        ]):
+            with self.assertRaisesRegex(RuntimeError, "differ from HEAD"):
+                backend.prepare_context(folder)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_backend_endpoint_rejects_non_loopback_targets_without_network(self):
+        for port, path in ((0, "/healthz"), (65536, "/healthz"), ("1", "/healthz"), (12345, "//example.com"), (12345, "/admin")):
+            with self.subTest(port=port, path=path), self.assertRaises(RuntimeError):
+                backend.backend_request(port, path)
+
+    def test_backend_broker_evidence_is_sanitized(self):
+        with patch.object(backend.subprocess, "run", return_value=SimpleNamespace(stdout='{"event":"rabbitmq_fail"}\n', stderr="")):
+            self.assertTrue(backend.observed_broker_failure("synthetic-id", "synthetic-key"))
+        with patch.object(backend.subprocess, "run", return_value=SimpleNamespace(stdout="synthetic-key", stderr="")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic credential") as error:
+                backend.observed_broker_failure("synthetic-id", "synthetic-key")
+            self.assertNotIn("synthetic-key", str(error.exception))
+        with patch.object(backend.subprocess, "run", return_value=SimpleNamespace(stdout="Synthetic", stderr="")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic search term"):
+                backend.observed_broker_failure("synthetic-id", "synthetic-key")
+
+    def test_backend_drill_does_not_overwrite_existing_image_tag(self):
+        suffix = "1" * 32
+        image = "elastiflix-security-backend:" + suffix
+        commands = []
+        def docker(args, timeout=60):
+            commands.append(args)
+            return image if args[:2] == ["image", "ls"] else ""
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, expect_status=drill.expect_status)
+        with tempfile.TemporaryDirectory() as folder, patch.object(backend, "prepare_context"), \
+             patch.object(backend.subprocess, "run") as cleanup, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
+                backend.run(adapter, folder, b"ca", "network", suffix, "elastiflix.disposable-security-test=" + suffix, "valid", "revoked")
+        self.assertFalse(any(args[0] == "build" for args in commands))
+        cleanup.assert_not_called()
+
+    def test_backend_drill_refuses_to_remove_image_if_label_changed(self):
+        suffix = "1" * 32
+        def docker(args, timeout=60):
+            if args[:2] == ["image", "inspect"]: return "unexpected-label"
+            return ""
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, expect_status=drill.expect_status)
+        with tempfile.TemporaryDirectory() as folder, patch.object(backend, "prepare_context"), \
+             patch.object(backend.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="unexpected-label")) as cleanup, \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "label mismatch"):
+                backend.run(adapter, folder, b"ca", "network", suffix, "elastiflix.disposable-security-test=" + suffix, "valid", "revoked")
+        cleanup.assert_called_once()
+        self.assertEqual(cleanup.call_args.args[0][:3], ["docker", "image", "inspect"])
+
+    def test_backend_drill_is_synthetic_and_cleans_only_owned_resources(self):
+        seen, state = [], {"case": None}
+        ids = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
+        def docker(args, timeout=60):
+            seen.append(list(args))
+            if args[:2] == ["image", "inspect"]: return "1" * 32
+            if args[0] == "build":
+                context = Path(args[-1])
+                self.assertFalse((context / "secrets").exists())
+            if args[0] == "create":
+                name = args[args.index("--name") + 1]
+                state["case"] = next((x for x in ("backend-good", "backend-bad-key", "backend-bad-ca", "backend-ca-generator") if x in name), None)
+                return next(ids)
+            if args[0] == "cp" and args[1].endswith(":/tmp/untrusted.zip"):
+                with zipfile.ZipFile(args[2], "w") as archive:
+                    archive.writestr("untrusted/untrusted.crt", b"wrong-synthetic-ca")
+            return ""
+        def request(port, path, payload=None):
+            if state["case"] != "backend-good": return 500, {"error": "search_failed"}
+            if path == "/api/autocomplete": return 200, {"autocompletedResults": [{"title": {"raw": "Synthetic One"}}]}
+            length = len(payload.get("state", {}).get("searchTerm", ""))
+            if length > 32000: return 413, {"error": "request_too_large"}
+            if length > 256: return 400, {"error": "invalid_search_request"}
+            return 200, {"results": [{"title": {"raw": "Synthetic One"}}]}
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, expect_status=drill.expect_status)
+        output = io.StringIO()
+        def prepare(work): (Path(work) / "Dockerfile.prod").write_text("synthetic", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder, patch.object(backend, "prepare_context", side_effect=prepare), \
+             patch.object(backend, "wait_backend", return_value=12345), patch.object(backend, "backend_request", side_effect=request), \
+             patch.object(backend, "observed_broker_failure", return_value=True), \
+             patch.object(backend.subprocess, "run", side_effect=[SimpleNamespace(returncode=0, stdout="1" * 32), SimpleNamespace(returncode=0)]) as cleanup, \
+             contextlib.redirect_stdout(output):
+            backend.run(adapter, Path(folder), b"trusted-synthetic-ca", "test-network", "1" * 32, "elastiflix.disposable-security-test=" + "1" * 32,
+                        "valid-synthetic-api-key", "revoked-synthetic-api-key")
+        self.assertEqual(output.getvalue().count("PASS:"), 3)
+        self.assertNotIn("synthetic-api-key", output.getvalue())
+        self.assertNotIn("synthetic-rabbit-password", output.getvalue())
+        self.assertEqual(sum(args[0] == "create" for args in seen), 4)
+        self.assertEqual(sum(args[:2] == ["rm", "-f"] for args in seen), 4)
+        self.assertEqual(cleanup.call_count, 2)
+        self.assertEqual(cleanup.call_args.args[0], ["docker", "image", "rm", "elastiflix-security-backend:" + "1" * 32])
 
     def test_unexpected_status_fails_closed(self):
         drill.expect_status(401, 401, "anonymous")

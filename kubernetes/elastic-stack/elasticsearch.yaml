@@ -47,9 +47,9 @@ spec:
               value: single-node
             - name: ES_JAVA_OPTS
               value: "-Xms512m -Xmx512m"
-            # Security is disabled for this single-node demo deployment. This is
-            # an accepted, documented risk, not a production configuration: see
-            # docs/security/phase-3-kubernetes-security-reliability.md.
+            # Security is disabled in this legacy single-node demo manifest.
+            # This is an OPEN risk, not owner acceptance or approval for a
+            # public demo or production. See the Phase 1 security plan.
             - name: xpack.security.enabled
               value: "false"
             - name: xpack.security.transport.ssl.enabled

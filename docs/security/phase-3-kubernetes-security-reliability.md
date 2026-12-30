@@ -66,9 +66,11 @@ These need a live cluster and cannot be proven from the repository:
 - **No audit logging configuration.** EKS audit logs are a Terraform/Terraform-
   module setting (`cluster_enabled_log_types`) and are not enabled; without them
   RBAC and PSA denials leave no trace.
-- **Elasticsearch security is disabled** (accepted risk, documented in
-  `phase-2-kubernetes-hardening.md`). `phase-6` tooling assumes an authenticated
-  endpoint and cannot be used as-is until that changes.
+- **Elasticsearch security is disabled** in the legacy manifest. This remains an
+  open risk, not an owner-accepted exception; private authenticated TLS is a
+  prerequisite to a public demo. See the [Phase 1 plan](phase-1-security-implementation-plan.md).
+  `phase-6` tooling assumes an authenticated endpoint and cannot be used as-is
+  until that changes.
 - **No resource quotas or LimitRanges per namespace.** A runaway workload can
   consume the whole node group; without metrics-server and quotas, HPA and
   scheduling are best-effort.

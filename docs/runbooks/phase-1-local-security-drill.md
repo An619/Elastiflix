@@ -91,3 +91,20 @@ python data-loader/integration-security-docker.py --rotation
 ```
 
 Send the PASS lines and final result or only the sanitized failure line. Never send Docker logs, environment values or certificate/private-key files. The completed local drill would be useful evidence, but would not by itself close Phase 1.
+
+## Real backend over TLS with unavailable event broker (prepared, not yet run)
+
+The optional `--backend` drill repeats the base Elasticsearch test, then builds a **local temporary image** using the tracked, unmodified backend `Dockerfile.prod`, package files and tracked backend source. The build context is a temporary curated copy: it excludes untracked files, `.env`, `node_modules`, real credentials and local secret folders. If tracked backend build inputs differ from the checked-out commit, the drill refuses to run; review the changes instead of discarding them. Docker may download base images and npm packages and retain build cache. The script does not push the image.
+
+It starts three uniquely named disposable backend containers, one at a time, using only synthetic files copied into each container after the build. On the first container, the broker is deliberately pointed at a closed loopback port **inside that container**. The drill requires the backend to report its broker connection failure and still serve anonymous synthetic search and autocomplete through verified Elasticsearch TLS. It also exercises the four base-query search routes and rejects invalid and oversized input. The semantic, hybrid and rerank checks use an empty search term and **do not exercise inference models**. It then checks that containers using a previously revoked synthetic key or a different synthetic CA return sanitized search errors. Synthetic credentials and the main synthetic search term must not appear in backend logs; the script inspects those logs privately and does not print them.
+
+The temporary containers and uniquely tagged test image are removed by ID/tag on a successful run; the image tag is checked for collision before building and its unique test label is rechecked before removal. Docker build cache or downloaded base images can remain. Only printed uniquely named test resources may be inspected if cleanup fails. This does not test a broker that fails after startup, event durability, real user data, a Kubernetes Secret mount, production ingress, real inference models, AWS or an actual deployment. It is not proof of a zero-loss or availability objective.
+
+The extension has passed mocked offline tests but **has not been run with Docker**. To run it from the repository root after pulling the reviewed commit and starting Docker Desktop:
+
+```bash
+python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v
+python data-loader/integration-security-docker.py --backend
+```
+
+It may download images and packages and take several minutes. Send only PASS lines or the sanitized failure line, not Docker logs, environment values or generated files. No AWS resources or spending are authorized by this drill.

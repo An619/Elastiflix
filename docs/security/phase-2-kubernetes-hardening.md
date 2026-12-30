@@ -49,12 +49,12 @@ The same applies to Elasticsearch/Kibana/Logstash, which write into their home
 directories.
 
 **Elasticsearch security is disabled.** `xpack.security.enabled: "false"` with
-transport and HTTP TLS off is an accepted risk for a single-node demo cluster
-(recorded in the manifest and here). `scripts/prepare-elasticsearch-tls.sh`-
-style provisioning was considered and deliberately not ported: enabling TLS
-without a certificate authority, rotation and a trusted client bundle would
-break the backend and the snapshot client while proving nothing. It stays a
-documented prerequisite for any shared environment.
+transport and HTTP TLS off remains an **open risk**, including for a single-node
+demo. Earlier wording claiming acceptance was incorrect; the owner has not
+accepted this risk. Private authenticated TLS and coordinated clients must be
+implemented and verified before a public demo. Enabling TLS in isolation,
+without provisioning, rotation and trusted client bundles, would break clients;
+see the current [Phase 1 plan](phase-1-security-implementation-plan.md).
 
 **`ES_API_KEY: ""` remains in the ConfigMap** as an empty placeholder because
 `SearchConnector` reads the variable and this branch does not enable ES security.

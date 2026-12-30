@@ -78,9 +78,9 @@ def expect_tls_failure(url, context):
     raise RuntimeError("Expected TLS certificate verification to fail.")
 
 
-def main(with_clients=False, negative_clients=False, with_rotation=False):
-    if with_rotation and with_clients:
-        raise RuntimeError("Run client and rotation drills separately.")
+def main(with_clients=False, negative_clients=False, with_rotation=False, with_backend=False):
+    if sum(bool(value) for value in (with_clients, with_rotation, with_backend)) > 1:
+        raise RuntimeError("Run client, rotation and backend drills separately.")
     if negative_clients and not with_clients:
         raise RuntimeError("Negative client checks require the positive client drill.")
     local.require_local_docker()
@@ -182,7 +182,12 @@ def main(with_clients=False, negative_clients=False, with_rotation=False):
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, first_auth)[0], 401, "Old invalidated key")
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, second_auth)[0], 200, "Replacement key after invalidation")
             print("PASS: scoped reader, denied write/admin, and synthetic API-key overlap/rotation.")
-            if with_rotation:
+            if with_backend:
+                from types import SimpleNamespace
+                from security_backend_drill import run as run_backend
+                adapter = SimpleNamespace(docker=docker, identifier=identifier, local=local, expect_status=expect_status)
+                run_backend(adapter, temp, cert, network, suffix, label, second["encoded"], first["encoded"])
+            elif with_rotation:
                 from types import SimpleNamespace
                 from security_rotation_drill import run as run_rotation
                 adapter = SimpleNamespace(docker=docker, identifier=identifier, local=local, request=request,
@@ -213,10 +218,11 @@ def main(with_clients=False, negative_clients=False, with_rotation=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] not in ([], ["--clients"], ["--negative-clients"], ["--rotation"]):
-            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients | --negative-clients | --rotation]")
+        if sys.argv[1:] not in ([], ["--clients"], ["--negative-clients"], ["--rotation"], ["--backend"]):
+            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients | --negative-clients | --rotation | --backend]")
         main(with_clients=sys.argv[1:] in (["--clients"], ["--negative-clients"]),
-             negative_clients=sys.argv[1:] == ["--negative-clients"], with_rotation=sys.argv[1:] == ["--rotation"])
+             negative_clients=sys.argv[1:] == ["--negative-clients"], with_rotation=sys.argv[1:] == ["--rotation"],
+             with_backend=sys.argv[1:] == ["--backend"])
     except Exception as error:
         print(f"SECURITY DRILL FAILED: {error}", file=sys.stderr)
         sys.exit(1)

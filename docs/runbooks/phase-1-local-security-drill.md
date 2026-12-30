@@ -109,11 +109,11 @@ python data-loader/integration-security-docker.py --backend
 
 It may download images and packages and take several minutes. Send only PASS lines or the sanitized failure line, not Docker logs, environment values or generated files. No AWS resources or spending are authorized by this drill.
 
-## Real catalog loader with Elasticsearch TLS (prepared; Docker run pending)
+## Real catalog loader with Elasticsearch TLS (owner-reported pass)
 
 The optional `--loader` extension starts the same disposable Elasticsearch baseline, then uses a separate test-only API key restricted to `synthetic-loader-*`. It checks that the key cannot write the unrelated synthetic movie index or administer users. Three uniquely named short-lived Python containers run the real catalog loader with a one-movie synthetic dataset and temporary test credentials: the first should create and populate its synthetic index over verified TLS; a second uses a revoked synthetic key; a third uses an unrelated synthetic CA. Both negative runs must show the expected rejection and create no index. The harness privately examines bounded logs for the expected errors and checks for synthetic credential disclosure; it does not print raw logs. It copies only the loader and its requirements from the working tree, after refusing tracked changes to those inputs. Containers have no host bind mounts and are removed by their recorded IDs. Images downloaded for the drill may remain in Docker's cache.
 
-This extension has **not been run with Docker**. Offline tests mock Docker and Elasticsearch; they cannot prove real privileges or container behavior. It downloads Python and Elasticsearch images and installs the pinned Python packages in the temporary containers. It does not modify AWS, existing indices, Kubernetes mounts, credentials or data, and is not evidence of deployed security or a production loader role.
+At commit `9ba5195`, the owner reported all 23 offline harness tests and the Docker drill passed. The loader created and populated its scoped synthetic index over verified TLS; the scoped key was denied an unrelated index write and security administration. Revoked-key and wrong-CA runs were rejected and created no index. Baseline Elasticsearch checks passed, and no cleanup failure was reported. This is owner-reported local synthetic evidence, not a deployment test. It downloads Python and Elasticsearch images and installs the pinned Python packages in the temporary containers. It does not modify AWS, existing indices, Kubernetes mounts, credentials or data, and is not evidence of deployed security or a production loader role.
 
 To run from the repository root with Docker Desktop started and backend dependencies installed (`cd backend && npm ci && cd ..`, if necessary):
 

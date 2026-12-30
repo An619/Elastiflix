@@ -9,8 +9,8 @@ const ensure = (value, message) => { if (!value) throw new Error(message); };
 try {
   let raw = "";
   for await (const part of process.stdin) { raw += part; if (raw.length > 4096) throw new Error("invalid configuration"); }
-  const {port, username, password} = JSON.parse(raw);
-  ensure(Number.isInteger(port) && port > 0 && port < 65536 && /^test_[0-9a-f]{32}$/.test(username) && /^[0-9a-f]{64}$/.test(password), "invalid test configuration");
+  const {port, username, password, phase} = JSON.parse(raw);
+  ensure(Number.isInteger(port) && port > 0 && port < 65536 && /^test_[0-9a-f]{32}$/.test(username) && /^[0-9a-f]{64}$/.test(password) && ["before", "after"].includes(phase), "invalid test configuration");
   const url = `amqp://${username}:${password}@127.0.0.1:${port}`;
   const deadline = Date.now() + 120000;
   while (!connection) {
@@ -25,17 +25,31 @@ try {
   publisher = createConfirmedEventPublisher({channel, queue: "search_events_v2"});
   const eventId = "c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c1";
   const body = Buffer.from(JSON.stringify({eventId, schemaVersion: 1, count: 1, timestamp: "2026-01-01T00:00:00.000Z"}));
-  ensure(await publisher.publish(body) === false, "unroutable message was not rejected");
-  ensure(publisher.status().returned === 1, "mandatory return not observed");
-  await admin.assertQueue("search_events_v2", {durable: true});
-  ensure(await publisher.publish(body) === true, "routable message was not confirmed");
-  const message = await admin.get("search_events_v2", {noAck: false});
-  ensure(message && message.content.equals(body), "confirmed message was not received");
-  ensure(message.properties.messageId === eventId && message.properties.deliveryMode === 2 &&
-    message.properties.contentType === "application/json", "unexpected message properties");
-  admin.ack(message);
-  ensure((await admin.checkQueue("search_events_v2")).messageCount === 0, "synthetic queue was not drained");
-  console.log("PASS: mandatory unroutable return failed; routable persistent event confirmed and was consumed with its stable ID.");
+  const restartId = "c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c2";
+  const restartBody = Buffer.from(JSON.stringify({eventId: restartId, schemaVersion: 1, count: 2, timestamp: "2026-01-01T00:00:00.000Z"}));
+  if (phase === "before") {
+    ensure(await publisher.publish(body) === false, "unroutable message was not rejected");
+    ensure(publisher.status().returned === 1, "mandatory return not observed");
+    await admin.assertQueue("search_events_v2", {durable: true});
+    ensure(await publisher.publish(body) === true, "routable message was not confirmed");
+    const message = await admin.get("search_events_v2", {noAck: false});
+    ensure(message && message.content.equals(body), "confirmed message was not received");
+    ensure(message.properties.messageId === eventId && message.properties.deliveryMode === 2 &&
+      message.properties.contentType === "application/json", "unexpected message properties");
+    admin.ack(message);
+    ensure((await admin.checkQueue("search_events_v2")).messageCount === 0, "synthetic queue was not drained");
+    ensure(await publisher.publish(restartBody) === true, "restart event was not confirmed");
+    console.log("PASS: mandatory return rejected; confirmed persistent event consumed, and a second confirmed event queued for restart.");
+  } else {
+    // Do not redeclare the queue: a missing durable queue must fail the test.
+    ensure((await admin.checkQueue("search_events_v2")).messageCount === 1, "restart queue missing or unexpected message count");
+    const message = await admin.get("search_events_v2", {noAck: false});
+    ensure(message && message.content.equals(restartBody) && message.properties.messageId === restartId &&
+      message.properties.deliveryMode === 2, "confirmed event did not survive restart");
+    admin.ack(message);
+    ensure((await admin.checkQueue("search_events_v2")).messageCount === 0, "restart queue was not drained");
+    console.log("PASS: confirmed persistent synthetic event survived a graceful broker container restart and was consumed.");
+  }
 } catch {
   console.error("FAIL: disposable RabbitMQ drill failed; no broker credentials or event payload are printed.");
   process.exitCode = 1;

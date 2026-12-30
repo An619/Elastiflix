@@ -29,15 +29,17 @@ class DrillTests(unittest.TestCase):
                 self.assertIn("127.0.0.1::5672", args)
                 self.assertEqual(args[args.index("--network") + 1], network)
                 return cid
-            if args[:2] == ["start", cid]: return ""
+            if args[:2] == ["start", cid] or args[:2] == ["restart", cid]: return ""
             if args == ["inspect", cid]:
                 return json.dumps([{"Id": cid, "Name": "/" + state["name"], "Config": {"Labels": {drill.LABEL: state["suffix"]}},
                     "NetworkSettings": {"Ports": {"5672/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]}}}])
             if args[:2] == ["inspect", "--format"] or args[:3] == ["network", "inspect", "--format"]: return state["suffix"]
             if args == ["rm", "--force", cid] or args == ["network", "rm", network]: return ""
             self.fail(f"unexpected docker operation: {args[0:2]}")
+        phases = []
         def fake_node(args, **kwargs):
             config = json.loads(kwargs["input"])
+            phases.append(config["phase"])
             self.assertEqual(config["port"], 12345)
             self.assertRegex(config["username"], r"^test_[0-9a-f]{32}$")
             self.assertRegex(config["password"], r"^[0-9a-f]{64}$")
@@ -45,6 +47,36 @@ class DrillTests(unittest.TestCase):
         with patch.object(drill.local, "require_local_docker"), patch.object(drill, "docker", side_effect=fake_docker), \
                 patch.object(drill.subprocess, "run", side_effect=fake_node), contextlib.redirect_stdout(io.StringIO()):
             drill.main()
+        self.assertEqual(phases, ["before", "after"])
+        self.assertIn(["restart", cid], calls)
+        self.assertIn(["rm", "--force", cid], calls)
+        self.assertIn(["network", "rm", network], calls)
+
+    def test_failed_before_phase_never_restarts_and_still_cleans_only_created_resources(self):
+        calls, state = [], {}
+        cid, network = "a" * 64, "b" * 64
+        def fake_docker(args, timeout=60):
+            calls.append(args)
+            if args[0] == "version": return "28.0.0"
+            if args[:2] == ["network", "create"]:
+                state["suffix"] = args[args.index("--label") + 1].split("=")[1]
+                return network
+            if args[0] == "create":
+                state["name"] = args[args.index("--name") + 1]
+                return cid
+            if args == ["start", cid]: return ""
+            if args == ["inspect", cid]:
+                return json.dumps([{"Id": cid, "Name": "/" + state["name"], "Config": {"Labels": {drill.LABEL: state["suffix"]}},
+                    "NetworkSettings": {"Ports": {"5672/tcp": [{"HostIp": "127.0.0.1", "HostPort": "12345"}]}}}])
+            if args[:2] == ["inspect", "--format"] or args[:3] == ["network", "inspect", "--format"]: return state["suffix"]
+            if args == ["rm", "--force", cid] or args == ["network", "rm", network]: return ""
+            self.fail("unexpected Docker operation")
+        with patch.object(drill.local, "require_local_docker"), patch.object(drill, "docker", side_effect=fake_docker), \
+                patch.object(drill.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "private", "private")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "Node drill failed"):
+                drill.main()
+        self.assertNotIn(["restart", cid], calls)
         self.assertIn(["rm", "--force", cid], calls)
         self.assertIn(["network", "rm", network], calls)
 

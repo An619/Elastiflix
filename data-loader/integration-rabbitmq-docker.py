@@ -55,20 +55,30 @@ def main():
             "--publish", "127.0.0.1::5672", "--env", "RABBITMQ_DEFAULT_USER=" + user,
             "--env", "RABBITMQ_DEFAULT_PASS=" + password, IMAGE], 600))
         docker(["start", cid])
-        info = json.loads(docker(["inspect", cid], 15))[0]
-        if info.get("Id") != cid or info.get("Name") != "/" + name or info.get("Config", {}).get("Labels", {}).get(LABEL) != suffix:
-            raise RuntimeError("Disposable container identity mismatch; refusing to run.")
-        port = local.loopback_port(info["NetworkSettings"]["Ports"]["5672/tcp"])
-        config = json.dumps({"port": port, "username": user, "password": password})
-        try:
-            result = subprocess.run(["node", str(ROOT / "backend/test-support/rabbitmq-local-drill.js")],
-                input=config, capture_output=True, text=True, timeout=160, cwd=ROOT / "backend")
-        except (OSError, subprocess.SubprocessError):
-            raise RuntimeError("Node drill failed to execute or timed out.") from None
-        if result.returncode != 0:
-            raise RuntimeError("Node drill failed; credentials and raw errors are intentionally suppressed.")
-        print(result.stdout.strip(), flush=True)
-        print("Synthetic local broker only; no cluster, retention, restart durability or AWS validation.", flush=True)
+        def verified_port():
+            info = json.loads(docker(["inspect", cid], 15))[0]
+            if info.get("Id") != cid or info.get("Name") != "/" + name or info.get("Config", {}).get("Labels", {}).get(LABEL) != suffix:
+                raise RuntimeError("Disposable container identity mismatch; refusing to run.")
+            return local.loopback_port(info["NetworkSettings"]["Ports"]["5672/tcp"])
+
+        def node_phase(phase):
+            config = json.dumps({"port": verified_port(), "username": user, "password": password, "phase": phase})
+            try:
+                result = subprocess.run(["node", str(ROOT / "backend/test-support/rabbitmq-local-drill.js")],
+                    input=config, capture_output=True, text=True, timeout=160, cwd=ROOT / "backend")
+            except (OSError, subprocess.SubprocessError):
+                raise RuntimeError("Node drill failed to execute or timed out.") from None
+            if result.returncode != 0:
+                raise RuntimeError("Node drill failed; credentials and raw errors are intentionally suppressed.")
+            print(result.stdout.strip(), flush=True)
+
+        node_phase("before")
+        # Verify identity immediately before restarting only this created container.
+        verified_port()
+        print("Restarting the disposable broker container...", flush=True)
+        docker(["restart", cid], 90)
+        node_phase("after")
+        print("Synthetic local broker only; no crash, cluster, 30-day retention, teardown/recreation or AWS validation.", flush=True)
     finally:
         failures = []
         if cid:

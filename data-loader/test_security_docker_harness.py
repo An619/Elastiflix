@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("security_drill", ROOT / "data-loader/integration-security-docker.py")
@@ -30,6 +30,21 @@ class SecurityDrillTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as raised:
                 drill.docker(["create", "--env", "PASSWORD=synthetic-secret"])
         self.assertNotIn("synthetic-secret", str(raised.exception))
+
+    def test_bodyless_post_sends_no_json_document(self):
+        fake_response = MagicMock()
+        fake_response.status = 200
+        fake_response.read.return_value = b'{"created":true}'
+        fake_response.__enter__.return_value = fake_response
+        opener = MagicMock()
+        opener.open.return_value = fake_response
+        with patch.object(drill.urllib.request, "build_opener", return_value=opener):
+            status, body = drill.request("https://127.0.0.1:12345/_security/service/elastic/kibana/credential/token/test", None, "POST", None, "synthetic-auth")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["created"])
+        sent = opener.open.call_args.args[0]
+        self.assertEqual(sent.get_method(), "POST")
+        self.assertIsNone(sent.data)
 
     def test_remote_docker_refused_before_any_resources(self):
         with patch.object(drill.local, "require_local_docker", side_effect=RuntimeError("remote refused")), \
@@ -77,7 +92,11 @@ class SecurityDrillTests(unittest.TestCase):
             if args[0] == "inspect": return "true"
             return ""
         def request(url, context, method="GET", payload=None, authorization=None):
-            if "/_security/service/" in url: return 200, {"token": {"value": "synthetic-token"}}
+            if "/_security/service/" in url:
+                # ES 9.1 rejects even an empty JSON object for this endpoint.
+                self.assertEqual(method, "POST")
+                self.assertIsNone(payload)
+                return 200, {"token": {"value": "synthetic-token"}}
             if url.endswith("/_security/api_key"): return 200, {"id": "test-id", "api_key": "test-secret", "encoded": "test-encoded"}
             if url.endswith("/_security/user"): return 403, None
             if url.endswith("/synthetic-ingestion") and method == "PUT": return 200, {"acknowledged": True}

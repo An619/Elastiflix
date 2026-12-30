@@ -92,7 +92,8 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         ca_dir = Path(temp) / "security-ca"
         ca_dir.mkdir()
         (ca_dir / "ca.crt").write_bytes(cert)
-        status, token = drill.request(base + "/_security/service/elastic/kibana/credential/token/synthetic-kibana", context, "POST", {}, auth)
+        # Elasticsearch 9.1 service-token creation does not accept a request body.
+        status, token = drill.request(base + "/_security/service/elastic/kibana/credential/token/synthetic-kibana", context, "POST", None, auth)
         drill.expect_status(status, 200, "Create synthetic Kibana service token")
         token_value = token["token"]["value"]
         print("Starting disposable Kibana (image download/startup may take several minutes)...", flush=True)

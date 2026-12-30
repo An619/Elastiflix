@@ -123,3 +123,18 @@ python data-loader/integration-security-docker.py --loader
 ```
 
 Share PASS lines or the sanitized failure line only, not logs or generated files. Do not bulk-prune Docker resources. If a cleanup failure is reported, inspect only the uniquely named test resources.
+
+## Candidate authenticated Elasticsearch readiness probe (prepared; Docker run pending)
+
+The repository contains a **candidate, not deployed** `scripts/elasticsearch-secure-readiness.sh`. It checks HTTPS cluster health on loopback with a CA and an API-key Authorization header from fixed files; the key is not a command-line argument. The Elasticsearch HTTP certificate must include IP SAN `127.0.0.1`. It requires verified TLS, a single well-formed header, successful HTTP, and a green/yellow response that did not time out; it fails silently otherwise. It is readiness only: it is not a liveness/startup policy and does not automatically restart, rotate or recover anything. It has not been wired into the legacy manifest.
+
+The optional `--probe` extension creates a synthetic monitoring-only key and verifies it cannot read the synthetic movie index or administer security. It copies the candidate and synthetic files **only into the label-verified disposable Elasticsearch container**, then checks successful readiness, revoked-key denial and wrong-CA denial; the harness independently verifies the credential and TLS failures. A separate uniquely labeled test certificate generator is removed by ID. The parent disposes of the test Elasticsearch container. The API-key header, certificates and raw Docker output must not be shared.
+
+The shell's offline tests pass on POSIX Python; the Docker extension has **not yet been run**. It does not prove Kubernetes probe behavior, certificate expiry, rotation, liveness, real credentials, multi-node health, ingress, AWS or production identity scope. A `monitor` cluster privilege was sufficient as a proposed synthetic role; its minimum scope has not been established.
+
+```bash
+python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v
+python data-loader/integration-security-docker.py --probe
+```
+
+Run from the repository root with Docker Desktop running and backend dependencies installed. It may download an image. Share only PASS lines or the sanitized failure line; inspect only specifically named disposable test resources if cleanup reports failure.

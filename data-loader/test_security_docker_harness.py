@@ -29,6 +29,9 @@ backend_spec.loader.exec_module(backend)
 loader_spec = importlib.util.spec_from_file_location("loader_drill", ROOT / "data-loader/security_loader_drill.py")
 loader = importlib.util.module_from_spec(loader_spec)
 loader_spec.loader.exec_module(loader)
+probe_spec = importlib.util.spec_from_file_location("probe_drill", ROOT / "data-loader/security_probe_drill.py")
+probe = importlib.util.module_from_spec(probe_spec)
+probe_spec.loader.exec_module(probe)
 
 
 class SecurityDrillTests(unittest.TestCase):
@@ -80,6 +83,44 @@ class SecurityDrillTests(unittest.TestCase):
                 loader.run(adapter, Path(folder), b"cert", "network", "1" * 32,
                            "elastiflix.disposable-security-test=" + "1" * 32, "https://test", None, "auth", "revoked")
         adapter.docker.assert_not_called()
+
+    def test_probe_drill_requires_label_and_tests_synthetic_denials(self):
+        suffix = "1" * 32
+        commands, outcomes = [], iter([0, 1, 0, 1])
+        def docker(args, timeout=60):
+            commands.append(args)
+            if args[0] == "inspect": return suffix
+            if args[0] == "create": return "a" * 64
+            if args[0] == "cp" and args[1].endswith(":/tmp/wrong.zip"):
+                with zipfile.ZipFile(args[2], "w") as archive:
+                    archive.writestr("wrong-ca/wrong-ca.crt", b"wrong-ca")
+            return ""
+        keys = iter([{"id": "good-id", "encoded": "good-synthetic"}, {"id": "old-id", "encoded": "old-synthetic"}])
+        def request(url, context, method="GET", payload=None, authorization=None):
+            if url.endswith("/_security/api_key") and method == "POST": return 200, next(keys)
+            if url.endswith("/_security/api_key") and method == "DELETE": return 200, {"invalidated_api_keys": ["old-id"]}
+            if url.endswith("/_cluster/health"): return 401, None
+            return 403, None
+        def process(args, **kwargs):
+            if args[0] == "git": return SimpleNamespace(returncode=0)
+            if args[:2] == ["docker", "exec"]: return SimpleNamespace(returncode=next(outcomes), stdout="", stderr="")
+            raise AssertionError("unexpected subprocess")
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, request=request,
+                                  expect_status=drill.expect_status, expect_tls_failure=MagicMock())
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, patch.object(probe.subprocess, "run", side_effect=process), \
+             patch.object(probe.ssl, "create_default_context", return_value=object()), contextlib.redirect_stdout(output):
+            probe.run(adapter, Path(folder), b"trusted-ca", "b" * 64, suffix,
+                      "elastiflix.disposable-security-test=" + suffix, "https://test", None, "auth")
+        self.assertEqual(output.getvalue().count("PASS:"), 2)
+        self.assertNotIn("good-synthetic", output.getvalue())
+        self.assertEqual(sum(c[:2] == ["rm", "-f"] for c in commands), 1)
+        self.assertEqual(adapter.expect_tls_failure.call_count, 1)
+        adapter.docker = MagicMock(return_value="wrong-label")
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(RuntimeError, "unlabeled"):
+            probe.run(adapter, Path(folder), b"trusted-ca", "b" * 64, suffix,
+                      "elastiflix.disposable-security-test=" + suffix, "https://test", None, "auth")
+        adapter.docker.assert_called_once()
 
     def test_identifier_rejects_ambiguous_cleanup_targets(self):
         self.assertEqual(drill.identifier("a" * 64), "a" * 64)

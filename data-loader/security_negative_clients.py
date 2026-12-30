@@ -25,7 +25,8 @@ def failure_observed(client, reason, logs):
         if reason == "ca":
             return any(s in text for s in ("self-signed certificate", "unable to verify the first certificate", "unable to get local issuer certificate"))
         if reason == "credential":
-            return "unable to authenticate service account" in text or bool(re.search(r"(?:response.?code|status(?:code|_code)?|http)[^0-9]{0,12}401\b", text))
+            return (any(message in text for message in ("unable to authenticate service account", "failed to authenticate service account")) or
+                    bool(re.search(r"(?:response.?code|status(?:code|_code)?|http)[^0-9]{0,12}401\b", text)))
     if client == "logstash":
         if "elasticsearch" not in text:
             return False
@@ -36,6 +37,19 @@ def failure_observed(client, reason, logs):
     return False
 
 
+def diagnostic_flags(logs):
+    """Return only fixed, non-secret booleans to help diagnose unmatched logs."""
+    text = logs.lower()
+    flags = {
+        "version_error": "unable to retrieve version information from elasticsearch nodes" in text,
+        "auth_word": any(term in text for term in ("authenticate", "authentication", "unauthorized", "security_exception")),
+        "tls_word": any(term in text for term in ("certificate", "pkix", "tls", "ssl")),
+        "status_401": bool(re.search(r"\b401\b", text)),
+        "status_403": bool(re.search(r"\b403\b", text)),
+    }
+    return ", ".join(f"{name}={'yes' if found else 'no'}" for name, found in flags.items())
+
+
 def wait_for_denial(drill, container, client, reason):
     deadline = time.monotonic() + 240
     while True:
@@ -43,12 +57,13 @@ def wait_for_denial(drill, container, client, reason):
             result = subprocess.run(["docker", "logs", "--tail", "250", container], capture_output=True, text=True, errors="replace", timeout=15, check=True)
         except (OSError, subprocess.SubprocessError):
             raise RuntimeError(f"Could not inspect disposable {client} failure evidence.") from None
-        if failure_observed(client, reason, result.stdout + result.stderr):
+        logs = result.stdout + result.stderr
+        if failure_observed(client, reason, logs):
             return
         if drill.docker(["inspect", "--format", "{{.State.Running}}", container], 15) != "true":
-            raise RuntimeError(f"Disposable {client} exited without the expected {reason} denial evidence.")
+            raise RuntimeError(f"Disposable {client} exited without the expected {reason} denial evidence ({diagnostic_flags(logs)}).")
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"Expected {reason} denial was not observed for disposable {client} within 240 seconds.")
+            raise RuntimeError(f"Expected {reason} denial was not observed for disposable {client} within 240 seconds ({diagnostic_flags(logs)}).")
         time.sleep(3)
 
 

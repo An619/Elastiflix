@@ -129,6 +129,7 @@ class SecurityDrillTests(unittest.TestCase):
         positive_cases = [
             ("kibana", "ca", "Unable to retrieve version information from Elasticsearch nodes. self-signed certificate"),
             ("kibana", "credential", "Unable to retrieve version information from Elasticsearch nodes. security_exception: unable to authenticate service account"),
+            ("kibana", "credential", "Unable to retrieve version information from Elasticsearch nodes. security_exception: failed to authenticate service account [elastic/kibana] with token name [synthetic-revoked]"),
             ("logstash", "ca", "Elasticsearch output: PKIX path building failed"),
             ("logstash", "credential", "Elasticsearch output got response code 401"),
         ]
@@ -137,8 +138,17 @@ class SecurityDrillTests(unittest.TestCase):
                 self.assertTrue(negative.failure_observed(client, reason, logs))
                 self.assertFalse(negative.failure_observed(client, reason, "container stopped"))
         self.assertFalse(negative.failure_observed("kibana", "ca", "self-signed certificate"))
+        self.assertFalse(negative.failure_observed("kibana", "credential", "failed to authenticate service account"))
         self.assertFalse(negative.failure_observed("logstash", "credential", "HTTP 401 from unrelated service"))
         self.assertFalse(negative.failure_observed("logstash", "ca", "Elasticsearch authentication failed"))
+
+    def test_negative_diagnostic_flags_never_echo_log_content(self):
+        flags = negative.diagnostic_flags("SECRET-TOKEN security_exception HTTP 401: failed to authenticate")
+        self.assertIn("auth_word=yes", flags)
+        self.assertIn("status_401=yes", flags)
+        self.assertIn("status_403=no", flags)
+        self.assertNotIn("SECRET-TOKEN", flags)
+        self.assertNotIn("security_exception", flags)
 
     def test_negative_clients_refuse_to_run_without_positive_clients(self):
         with patch.object(drill.local, "require_local_docker") as docker_check:

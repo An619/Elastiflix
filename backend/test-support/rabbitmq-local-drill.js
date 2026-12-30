@@ -2,6 +2,7 @@
 // This creates a fixed queue and must NEVER be pointed at a real broker.
 import amqp from "amqplib";
 import { createConfirmedEventPublisher } from "../src/confirmedEventPublisher.js";
+import { createEventArchiveConsumer } from "../src/eventArchiveConsumer.js";
 
 let connection, admin, channel, publisher;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -39,16 +40,32 @@ try {
     admin.ack(message);
     ensure((await admin.checkQueue("search_events_v2")).messageCount === 0, "synthetic queue was not drained");
     ensure(await publisher.publish(restartBody) === true, "restart event was not confirmed");
-    console.log("PASS: mandatory return rejected; confirmed persistent event consumed, and a second confirmed event queued for restart.");
+    ensure(await publisher.publish(restartBody) === true, "duplicate restart event was not confirmed");
+    console.log("PASS: mandatory return rejected; confirmed event consumed and two copies queued for restart.");
   } else {
     // Do not redeclare the queue: a missing durable queue must fail the test.
-    ensure((await admin.checkQueue("search_events_v2")).messageCount === 1, "restart queue missing or unexpected message count");
-    const message = await admin.get("search_events_v2", {noAck: false});
-    ensure(message && message.content.equals(restartBody) && message.properties.messageId === restartId &&
-      message.properties.deliveryMode === 2, "confirmed event did not survive restart");
-    admin.ack(message);
-    ensure((await admin.checkQueue("search_events_v2")).messageCount === 0, "restart queue was not drained");
-    console.log("PASS: confirmed persistent synthetic event survived a graceful broker container restart and was consumed.");
+    ensure((await admin.checkQueue("search_events_v2")).messageCount === 2, "restart queue missing or unexpected message count");
+    const unavailable = createEventArchiveConsumer({channel: admin, store: {async putIfAbsent() {throw new Error("synthetic failure");}}});
+    ensure((await unavailable.step()).phase === "archive", "archive failure did not halt the consumer");
+    // Closing only this dedicated test channel returns its unacknowledged event.
+    await admin.close();
+    admin = await connection.createChannel();
+    admin.on("error", () => {});
+    ensure((await admin.checkQueue("search_events_v2")).messageCount === 2, "unacknowledged event was not requeued");
+    const objects = new Map();
+    const store = {async putIfAbsent({key, body: bytes, sha256}) {
+      ensure(bytes.equals(restartBody), "unexpected event body");
+      if (objects.has(key)) return {created: false, sha256: objects.get(key)};
+      objects.set(key, sha256);
+      return {created: true};
+    }};
+    const consumer = createEventArchiveConsumer({channel: admin, store});
+    const first = await consumer.step(), second = await consumer.step();
+    ensure(first.state === "archived" && !first.duplicate && second.state === "archived" && second.duplicate,
+      "archive consumer did not handle duplicate deliveries");
+    ensure(objects.size === 1 && (await admin.checkQueue("search_events_v2")).messageCount === 0,
+      "synthetic queue was not drained");
+    console.log("PASS: confirmed events survived graceful restart; archive failure requeued the event and duplicate IDs produced one synthetic archive record.");
   }
 } catch {
   console.error("FAIL: disposable RabbitMQ drill failed; no broker credentials or event payload are printed.");

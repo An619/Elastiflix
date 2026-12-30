@@ -153,3 +153,18 @@ python data-loader/integration-security-docker.py --pipelines
 ```
 
 Share only PASS lines or the sanitized failure line. Do not share container logs, generated files or credentials; inspect only the specific uniquely named test resources if cleanup reports failure. This is not approval to deploy or alter any real data.
+
+## Concurrent synthetic Elasticsearch, backend, Kibana and Logstash (prepared; Docker run pending)
+
+The optional `--stack` extension starts the regular disposable secured single-node ES baseline, then keeps **three temporary clients running together**: a locally built backend image, Kibana 9.1 and Logstash 9.1. Each uses verified TLS to that node and a separate synthetic identity. A candidate Logstash movie pipeline writes one synthetic movie; the backend must return that movie through anonymous search. Kibana must reach available status, deny anonymous administration and allow a synthetic operator. The synthetic reader and writer are checked for denied security administration and out-of-scope writes. Containers are uniquely named/labeled, ports are bound to loopback, no host bind mounts are used, the backend image is built from a curated tracked-source context, and only recorded test resources are removed. Synthetic credentials are never included in the build context or printed. Downloaded base images and Docker build cache can remain.
+
+This is **not a test of the Kubernetes overlay**: it uses Docker copies rather than mounted Kubernetes Secrets and a test-adapted movie file input/index with ILM disabled. The original template pattern does not match the synthetic index; it does not validate production mappings or minimum privileges. Template installation uses broad synthetic cluster permissions; Kibana's allowed operator uses the synthetic bootstrap administrator rather than a final scoped operator role. The test has no log pipeline/Beats input, ES readiness probe, Redis/RabbitMQ, real inference, public HTTPS, DNS/network-policy enforcement, multi-node transport, certificate rotation, actual AWS or real data. Separate earlier drills cover some, not all, of those cases. **It has not run with Docker yet**, so a passing mocked suite is not a runtime pass or Phase 1 completion.
+
+The four services run concurrently; their configured container memory limits total about 6.5 GiB, plus Docker/OS overhead. Ensure Docker Desktop has enough free memory and disk before starting; resource limits are not a guarantee of actual usage. The test may download images, build the backend and take several minutes. From the repository root:
+
+```bash
+python -m unittest discover -s data-loader -p 'test_security_stack_drill.py' -v
+python data-loader/integration-security-docker.py --stack
+```
+
+Docker Desktop and previously installed backend npm dependencies are required. Send only PASS lines or the sanitized `SECURITY DRILL FAILED` line, not container logs, environment values or generated files. If cleanup fails, inspect only the printed uniquely named resources; do not bulk-prune Docker. No AWS action or spending is authorized by this drill.

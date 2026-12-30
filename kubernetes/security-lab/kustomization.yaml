@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Unwired, isolated synthetic lab candidate. See README.md; never apply to an
+# existing environment. A successful render is not a deployment approval.
+resources:
+  - workloads.yaml
+  - configmaps.yaml
+  - network-policy.yaml

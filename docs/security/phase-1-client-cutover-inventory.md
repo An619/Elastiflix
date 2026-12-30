@@ -1,6 +1,6 @@
 # Phase 1 — Elasticsearch client cutover inventory
 
-**Static repository inventory, not a live workload inventory or deployment plan.** Runtime use, versions, effective configuration, access and CNI enforcement remain unverified. A client that is not currently used must be confirmed inactive before exclusion; this list is not proof that no other clients exist. Do not change existing clusters, PVCs, state, backups or secrets based on this document. Any cloud test requires a separate reviewed plan, cost estimate and explicit approval.
+**Static repository inventory, not a live workload inventory or deployment plan.** An [unwired synthetic-only security lab](../../kubernetes/security-lab/README.md) assembles candidate components but does not replace the active manifests or prove Kubernetes enforcement. Runtime use, versions, effective configuration, access and CNI enforcement remain unverified. A client that is not currently used must be confirmed inactive before exclusion; this list is not proof that no other clients exist. Do not change existing clusters, PVCs, state, backups or secrets based on this document. Any cloud test requires a separate reviewed plan, cost estimate and explicit approval.
 
 | Client / function | Repository evidence | Cutover blocker / required evidence |
 |---|---|---|

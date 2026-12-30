@@ -1,0 +1,58 @@
+# Candidate isolation only. Enforcement depends on the real CNI; it has NOT
+# been verified. Do not use this namespace for any other workload.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-lab-default-deny
+  namespace: elastiflix-secure-lab
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-lab-dns
+  namespace: elastiflix-secure-lab
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-lab-es-ingress
+  namespace: elastiflix-secure-lab
+spec:
+  podSelector: {matchLabels: {app: elasticsearch}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: backend}}
+        - podSelector: {matchLabels: {app: kibana}}
+        - podSelector: {matchLabels: {app: logstash}}
+      ports: [{protocol: TCP, port: 9200}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: security-lab-clients-egress
+  namespace: elastiflix-secure-lab
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [backend, kibana, logstash]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: elasticsearch}}
+      ports: [{protocol: TCP, port: 9200}]

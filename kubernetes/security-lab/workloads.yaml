@@ -1,0 +1,271 @@
+# ISOLATED SECURITY LAB CANDIDATE — NOT FOR DEPLOYMENT OR REAL DATA.
+# No Namespace, Secret, Ingress, persistent storage, or valid backend image is
+# supplied. Read README.md and obtain a separately approved plan before use.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: elasticsearch
+  namespace: elastiflix-secure-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: elasticsearch}
+  template:
+    metadata:
+      labels: {app: elasticsearch}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:9.1.0
+          ports:
+            - {name: http, containerPort: 9200}
+            - {name: transport, containerPort: 9300}
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: ES_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+            - {name: ELASTIC_PASSWORD_FILE, value: /usr/share/elasticsearch/config/bootstrap/password}
+            - {name: xpack.security.enabled, value: "true"}
+            - {name: xpack.security.http.ssl.enabled, value: "true"}
+            - {name: xpack.security.http.ssl.key, value: security-tls/http.key}
+            - {name: xpack.security.http.ssl.certificate, value: security-tls/http.crt}
+            - {name: xpack.security.transport.ssl.enabled, value: "true"}
+            - {name: xpack.security.transport.ssl.verification_mode, value: full}
+            - {name: xpack.security.transport.ssl.key, value: security-tls/transport.key}
+            - {name: xpack.security.transport.ssl.certificate, value: security-tls/transport.crt}
+            - {name: xpack.security.transport.ssl.certificate_authorities, value: security-tls/transport-ca.crt}
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "1", memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            tcpSocket: {port: http}
+            failureThreshold: 45
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: [bash, /usr/share/elasticsearch/config/probe-code/readiness.sh]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/elasticsearch/data}
+            - {name: tls, mountPath: /usr/share/elasticsearch/config/security-tls, readOnly: true}
+            - {name: bootstrap, mountPath: /usr/share/elasticsearch/config/bootstrap, readOnly: true}
+            - {name: probe, mountPath: /usr/share/elasticsearch/config/probe, readOnly: true}
+            - {name: probe-code, mountPath: /usr/share/elasticsearch/config/probe-code, readOnly: true}
+      volumes:
+        # INTENTIONALLY EPHEMERAL: no data survives pod replacement.
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
+        - name: tls
+          secret: {secretName: security-lab-es-tls, defaultMode: 288}
+        - name: bootstrap
+          secret: {secretName: security-lab-es-bootstrap, defaultMode: 288}
+        - name: probe
+          projected:
+            defaultMode: 288
+            sources:
+              - secret:
+                  name: security-lab-es-ca
+                  items: [{key: ca.crt, path: ca.crt}]
+              # ES can start before the synthetic probe key is provisioned.
+              # Missing/invalid credentials keep readiness false, not open.
+              - secret:
+                  name: security-lab-es-readiness
+                  optional: true
+                  items: [{key: authorization, path: authorization}]
+        - name: probe-code
+          configMap: {name: security-lab-probe}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch
+  namespace: elastiflix-secure-lab
+spec:
+  type: ClusterIP
+  selector: {app: elasticsearch}
+  ports: [{name: http, port: 9200, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: elastiflix-secure-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: backend}
+  template:
+    metadata:
+      labels: {app: backend}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: backend
+          # Intentionally invalid until the exact reviewed image digest is supplied.
+          image: invalid.invalid/elastiflix/backend:review-required
+          ports: [{name: http, containerPort: 17700}]
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: ES_SECURITY_MODE, value: tls}
+            - {name: ES_HOST, value: "https://elasticsearch:9200"}
+            - {name: ES_INDEX, value: elastiflix-movies}
+            - {name: ES_API_KEY_FILE, value: /run/secrets/elastiflix/elasticsearch-api-key}
+            - {name: ES_CA_FILE, value: /run/secrets/elastiflix/elasticsearch-http-ca.crt}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          volumeMounts:
+            - {name: tls-client, mountPath: /run/secrets/elastiflix, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 128Mi}}
+        - name: tls-client
+          projected:
+            defaultMode: 288
+            sources:
+              - secret:
+                  name: security-lab-backend
+                  items: [{key: api-key, path: elasticsearch-api-key}]
+              - secret:
+                  name: security-lab-es-ca
+                  items: [{key: ca.crt, path: elasticsearch-http-ca.crt}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: elastiflix-secure-lab
+spec:
+  type: ClusterIP
+  selector: {app: backend}
+  ports: [{name: http, port: 17700, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: elastiflix-secure-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kibana}
+  template:
+    metadata:
+      labels: {app: kibana}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: kibana
+          image: docker.elastic.co/kibana/kibana:9.1.0
+          ports: [{name: http, containerPort: 5601}]
+          env:
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: ELASTICSEARCH_HOSTS, value: "https://elasticsearch:9200"}
+            - {name: ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES, value: '["/usr/share/kibana/config/security-ca/ca.crt"]'}
+            - {name: ELASTICSEARCH_SSL_VERIFICATIONMODE, value: full}
+            - name: ELASTICSEARCH_SERVICEACCOUNTTOKEN
+              valueFrom: {secretKeyRef: {name: security-lab-kibana, key: service-token}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "1", memory: 2Gi}
+          # TCP is process reachability, not evidence Kibana or ES is ready.
+          startupProbe: {tcpSocket: {port: http}, failureThreshold: 45, periodSeconds: 10}
+          readinessProbe: {tcpSocket: {port: http}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, failureThreshold: 6}
+          volumeMounts:
+            - {name: ca, mountPath: /usr/share/kibana/config/security-ca, readOnly: true}
+      volumes:
+        - name: ca
+          secret: {secretName: security-lab-es-ca, defaultMode: 288}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: elastiflix-secure-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: logstash}
+  template:
+    metadata:
+      labels: {app: logstash}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: logstash
+          image: docker.elastic.co/logstash/logstash:9.1.0
+          ports: [{name: beats, containerPort: 5044}]
+          env:
+            - {name: ES_HOST, value: "https://elasticsearch:9200"}
+            - {name: LS_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+            - name: LOGSTASH_MOVIES_ES_API_KEY
+              valueFrom: {secretKeyRef: {name: security-lab-logstash-movies, key: api-key}}
+            - name: LOGSTASH_LOGS_ES_API_KEY
+              valueFrom: {secretKeyRef: {name: security-lab-logstash-logs, key: api-key}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "1", memory: 2Gi}
+          startupProbe: {tcpSocket: {port: beats}, failureThreshold: 45, periodSeconds: 10}
+          readinessProbe: {tcpSocket: {port: beats}, periodSeconds: 10}
+          livenessProbe: {tcpSocket: {port: beats}, periodSeconds: 20, failureThreshold: 6}
+          volumeMounts:
+            - {name: pipeline, mountPath: /usr/share/logstash/pipeline, readOnly: true}
+            - {name: config, mountPath: /usr/share/logstash/config/pipelines.yml, subPath: pipelines.yml, readOnly: true}
+            - {name: config, mountPath: /usr/share/logstash/config/logstash.yml, subPath: logstash.yml, readOnly: true}
+            - {name: templates, mountPath: /usr/share/logstash/templates, readOnly: true}
+            - {name: test-data, mountPath: /data, readOnly: true}
+            - {name: ca, mountPath: /run/secrets/elastiflix, readOnly: true}
+      volumes:
+        - {name: pipeline, configMap: {name: security-lab-pipelines}}
+        - {name: config, configMap: {name: security-lab-logstash-config}}
+        - {name: templates, configMap: {name: security-lab-templates}}
+        - {name: test-data, configMap: {name: security-lab-synthetic-data}}
+        - name: ca
+          secret:
+            secretName: security-lab-es-ca
+            defaultMode: 288
+            items: [{key: ca.crt, path: elasticsearch-http-ca.crt}]

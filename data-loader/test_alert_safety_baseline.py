@@ -8,12 +8,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class AlertSafetyBaselineTests(unittest.TestCase):
     def test_budget_examples_and_defaults_match_planning_thresholds(self):
-        variables = (ROOT / "terraform/finops/variables.tf").read_text()
-        example = (ROOT / "terraform/finops/demo.tfvars.example").read_text()
+        variables = (ROOT / "terraform/finops/variables.tf").read_text(encoding="utf-8")
+        example = (ROOT / "terraform/finops/demo.tfvars.example").read_text(encoding="utf-8")
         block = variables.split('variable "alert_threshold_percentages" {', 1)[1]
         self.assertRegex(block, r"default\s*=\s*\[50,\s*80,\s*100\]")
         self.assertRegex(example, r"alert_threshold_percentages\s*=\s*\[50,\s*80,\s*100\]")
-        budget = (ROOT / "terraform/finops/main.tf").read_text()
+        budget = (ROOT / "terraform/finops/main.tf").read_text(encoding="utf-8")
         self.assertIn('["ACTUAL", "FORECASTED"]', budget)
         self.assertNotRegex(budget, r"(?m)^\s*cost_filter\s*[{=]")
         self.assertIn('sensitive   = true', variables)
@@ -22,7 +22,7 @@ class AlertSafetyBaselineTests(unittest.TestCase):
 
     def test_teardown_runbooks_do_not_instruct_bulk_or_unreviewed_volume_deletion(self):
         for name in ("eks-day.md", "phase-7-finops-demo-cost-controls.md"):
-            text = (ROOT / "docs/runbooks" / name).read_text()
+            text = (ROOT / "docs/runbooks" / name).read_text(encoding="utf-8")
             with self.subTest(name=name):
                 self.assertNotRegex(text, r"kubectl\s+delete\s+pvc\s+--all\s+-A")
                 self.assertNotRegex(text, r"aws\s+ec2\s+delete-volume")

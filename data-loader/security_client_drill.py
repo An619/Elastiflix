@@ -80,7 +80,7 @@ output {
 '''
 
 
-def run(drill, temp, cert, network, suffix, label, base, context, auth):
+def run(drill, temp, cert, network, suffix, label, base, context, auth, negative_clients=False):
     """Run inside the validated parent drill; cleanup only recorded client IDs."""
     kibana_name = "elastiflix-security-kibana-" + suffix
     logstash_name = "elastiflix-security-logstash-" + suffix
@@ -170,7 +170,14 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
                 raise RuntimeError("Disposable Logstash did not index the synthetic document within 360 seconds.")
             time.sleep(3)
         print("PASS: synthetic movie input/filter pipeline indexed through Logstash using verified TLS and a scoped writer key.", flush=True)
-        print("LIMITS: client drill uses test-only outputs and identities; not the deployed manifests, logs pipeline, negative client CA/credentials, Kubernetes or AWS.", flush=True)
+        if negative_clients:
+            # Free memory before running the four negative clients sequentially.
+            drill.docker(["rm", "-f", logstash], 60)
+            logstash = None
+            from security_negative_clients import run as run_negative_clients
+            run_negative_clients(drill, temp, cert, network, suffix, label, base, context, auth, token_value, writer)
+        else:
+            print("LIMITS: client drill uses test-only outputs and identities; not the deployed manifests, logs pipeline, negative client CA/credentials, Kubernetes or AWS.", flush=True)
     finally:
         for resource_id, name in ((logstash, logstash_name), (kibana, kibana_name)):
             if resource_id:

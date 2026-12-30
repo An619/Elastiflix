@@ -53,3 +53,16 @@ The owner reported that the corrected extended drill passed: Kibana connected to
 ### First extended run and correction
 
 The owner's first extended run repeated the Elasticsearch passes but stopped at service-token creation with HTTP 400, before Kibana started. The harness had sent an empty JSON body to an Elasticsearch 9.1 endpoint that does not accept a body. The harness now sends a bodyless POST and an offline regression test checks that request shape. The [Elasticsearch 9.1 handler](https://github.com/elastic/elasticsearch/blob/v9.1.0/x-pack/plugin/security/src/main/java/org/elasticsearch/xpack/security/rest/action/service/RestCreateServiceAccountTokenAction.java) reads URL parameters and does not consume a request body; its [base handler](https://github.com/elastic/elasticsearch/blob/v9.1.0/server/src/main/java/org/elasticsearch/rest/BaseRestHandler.java) rejects unconsumed content. The corrected extended drill subsequently passed on the owner’s laptop, as described above.
+
+## Negative client checks (prepared, not yet run)
+
+To test wrong trust and revoked credentials for both clients against a **new disposable** cluster:
+
+```bash
+python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v
+python data-loader/integration-security-docker.py --negative-clients
+```
+
+This repeats the positive Elasticsearch, Kibana and Logstash drill first, then starts four additional clients **one at a time**. It generates a second unrelated synthetic certificate; gives Kibana/Logstash either that wrong trust anchor or a validly formed synthetic credential verified as working and then revoked; and looks for an explicit TLS or authentication denial in each client's logs. Raw logs are inspected locally inside the script and never printed. Each Logstash negative check also confirms its unique synthetic document was not indexed. Absence of a document alone, a container crash, or a timeout is not considered a pass. If the expected version-specific denial message isn't recognized, the test fails rather than assuming protection. All credentials and indices belong only to the disposable cluster.
+
+This extension has offline mocked tests but **has not been run in Docker**. It may require multiple minutes, Docker Desktop memory and cached Elastic images as above. Share only PASS lines or the sanitized failure line; do not share Docker logs or environment values. Cleanup removes only created IDs; printed unique test names identify possible leftovers if cleanup fails. This does not test the deployed manifests, all client roles, inter-node TLS, expired certificates, CA rotation, Kubernetes network enforcement or AWS; it cannot close Phase 1 on its own.

@@ -6,6 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import subprocess
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -16,6 +17,9 @@ spec.loader.exec_module(drill)
 client_spec = importlib.util.spec_from_file_location("client_drill", ROOT / "data-loader/security_client_drill.py")
 clients = importlib.util.module_from_spec(client_spec)
 client_spec.loader.exec_module(clients)
+negative_spec = importlib.util.spec_from_file_location("negative_drill", ROOT / "data-loader/security_negative_clients.py")
+negative = importlib.util.module_from_spec(negative_spec)
+negative_spec.loader.exec_module(negative)
 
 
 class SecurityDrillTests(unittest.TestCase):
@@ -120,6 +124,73 @@ class SecurityDrillTests(unittest.TestCase):
         self.assertTrue(any(args[:3] == ["rm", "-f", kibana_id] for args in seen))
         cleanup.assert_called_once()
         self.assertEqual(cleanup.call_args.args[0], ["docker", "rm", "-f", logstash_id])
+
+    def test_negative_client_classifier_requires_specific_denial_evidence(self):
+        positive_cases = [
+            ("kibana", "ca", "Unable to retrieve version information from Elasticsearch nodes. self-signed certificate"),
+            ("kibana", "credential", "Unable to retrieve version information from Elasticsearch nodes. security_exception: unable to authenticate service account"),
+            ("logstash", "ca", "Elasticsearch output: PKIX path building failed"),
+            ("logstash", "credential", "Elasticsearch output got response code 401"),
+        ]
+        for client, reason, logs in positive_cases:
+            with self.subTest(client=client, reason=reason):
+                self.assertTrue(negative.failure_observed(client, reason, logs))
+                self.assertFalse(negative.failure_observed(client, reason, "container stopped"))
+        self.assertFalse(negative.failure_observed("kibana", "ca", "self-signed certificate"))
+        self.assertFalse(negative.failure_observed("logstash", "credential", "HTTP 401 from unrelated service"))
+        self.assertFalse(negative.failure_observed("logstash", "ca", "Elasticsearch authentication failed"))
+
+    def test_negative_clients_refuse_to_run_without_positive_clients(self):
+        with patch.object(drill.local, "require_local_docker") as docker_check:
+            with self.assertRaisesRegex(RuntimeError, "require the positive client"):
+                drill.main(with_clients=False, negative_clients=True)
+            docker_check.assert_not_called()
+
+    def test_negative_client_sequence_is_local_synthetic_and_redacted(self):
+        seen, checks = [], []
+        identifiers = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64])
+        def docker(args, timeout=60):
+            seen.append(list(args))
+            if args[0] == "create": return next(identifiers)
+            if args[0] == "cp" and args[1].endswith(":/tmp/wrong-ca.zip"):
+                with zipfile.ZipFile(args[2], "w") as archive:
+                    archive.writestr("untrusted/untrusted.crt", b"different-synthetic-cert")
+            return ""
+        auth_checks = {}
+        def request(url, context, method="GET", payload=None, authorization=None):
+            if url.endswith("/_security/_authenticate"):
+                auth_checks[authorization] = auth_checks.get(authorization, 0) + 1
+                return (200, {}) if auth_checks[authorization] == 1 else (401, None)
+            if "/_security/service/" in url:
+                if method == "POST":
+                    self.assertIsNone(payload)
+                    return 200, {"token": {"value": "revoked-synthetic-token"}}
+                if method == "DELETE": return 200, {"found": True}
+            if url.endswith("/_security/api_key"):
+                if method == "POST": return 200, {"id": "revoked-id", "api_key": "revoked-synthetic-key", "encoded": "revoked-encoded"}
+                if method == "DELETE":
+                    self.assertEqual(payload, {"ids": ["revoked-id"]})
+                    return 200, {"invalidated_api_keys": ["revoked-id"]}
+            if "/synthetic-ingestion/_doc/" in url: return 404, None
+            raise AssertionError("Unexpected synthetic URL")
+        adapter = SimpleNamespace(docker=docker, identifier=drill.identifier, request=request, expect_status=drill.expect_status)
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(negative, "wait_for_denial", side_effect=lambda d, i, c, r: checks.append((c, r))), \
+             patch.object(negative.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as cleanup, \
+             contextlib.redirect_stdout(output):
+            negative.run(adapter, Path(folder), b"trusted-synthetic-cert", "test-network", "unique", "label=test", "https://test", None,
+                         "synthetic-admin", "valid-synthetic-token", {"id": "valid-id", "api_key": "valid-synthetic-key"})
+            for key in ("logstash-ca", "logstash-auth"):
+                pipeline = (Path(folder) / ("pipeline-" + key) / "security-pipeline/movies.conf").read_text(encoding="utf-8")
+                self.assertNotIn("synthetic-key", pipeline)
+        self.assertEqual(checks, [("kibana", "ca"), ("kibana", "credential"), ("logstash", "ca"), ("logstash", "credential")])
+        self.assertEqual(output.getvalue().count("PASS:"), 4)
+        self.assertNotIn("synthetic-token", output.getvalue())
+        self.assertNotIn("synthetic-key", output.getvalue())
+        self.assertTrue(any(args[:3] == ["rm", "-f", "b" * 64] for args in seen))
+        cleanup.assert_called_once()
+        self.assertEqual(cleanup.call_args.args[0], ["docker", "rm", "-f", "a" * 64])
 
     def test_unexpected_status_fails_closed(self):
         drill.expect_status(401, 401, "anonymous")

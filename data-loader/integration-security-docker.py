@@ -78,7 +78,9 @@ def expect_tls_failure(url, context):
     raise RuntimeError("Expected TLS certificate verification to fail.")
 
 
-def main(with_clients=False):
+def main(with_clients=False, negative_clients=False):
+    if negative_clients and not with_clients:
+        raise RuntimeError("Negative client checks require the positive client drill.")
     local.require_local_docker()
     catalog.check_docker_version(docker(["version", "--format", "{{.Server.Version}}"], 15))
     if not (ROOT / "backend/node_modules/@elastic/search-ui-elasticsearch-connector").is_dir():
@@ -182,7 +184,7 @@ def main(with_clients=False):
                 from types import SimpleNamespace
                 from security_client_drill import run as run_clients
                 adapter = SimpleNamespace(docker=docker, identifier=identifier, local=local, request=request, expect_status=expect_status)
-                run_clients(adapter, temp, cert, network, suffix, label, base, context, auth)
+                run_clients(adapter, temp, cert, network, suffix, label, base, context, auth, negative_clients=negative_clients)
             else:
                 print("LIMITS: single node only; not Kibana, Logstash, Kubernetes, AWS, CA rotation, ingress or production.")
     finally:
@@ -203,9 +205,9 @@ def main(with_clients=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] not in ([], ["--clients"]):
-            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients]")
-        main(with_clients=bool(sys.argv[1:]))
+        if sys.argv[1:] not in ([], ["--clients"], ["--negative-clients"]):
+            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients | --negative-clients]")
+        main(with_clients=bool(sys.argv[1:]), negative_clients=sys.argv[1:] == ["--negative-clients"])
     except Exception as error:
         print(f"SECURITY DRILL FAILED: {error}", file=sys.stderr)
         sys.exit(1)

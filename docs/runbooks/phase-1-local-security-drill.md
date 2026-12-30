@@ -92,7 +92,7 @@ python data-loader/integration-security-docker.py --rotation
 
 Send the PASS lines and final result or only the sanitized failure line. Never send Docker logs, environment values or certificate/private-key files. The completed local drill would be useful evidence, but would not by itself close Phase 1.
 
-## Real backend over TLS with unavailable event broker (prepared, not yet run)
+## Real backend over TLS with unavailable event broker (owner-reported pass)
 
 The optional `--backend` drill repeats the base Elasticsearch test, then builds a **local temporary image** using the tracked, unmodified backend `Dockerfile.prod`, package files and tracked backend source. The build context is a temporary curated copy: it excludes untracked files, `.env`, `node_modules`, real credentials and local secret folders. If tracked backend build inputs differ from the checked-out commit, the drill refuses to run; review the changes instead of discarding them. Docker may download base images and npm packages and retain build cache. The script does not push the image.
 
@@ -100,7 +100,7 @@ It starts three uniquely named disposable backend containers, one at a time, usi
 
 The temporary containers and uniquely tagged test image are removed by ID/tag on a successful run; the image tag is checked for collision before building and its unique test label is rechecked before removal. Docker build cache or downloaded base images can remain. Only printed uniquely named test resources may be inspected if cleanup fails. This does not test a broker that fails after startup, event durability, real user data, a Kubernetes Secret mount, production ingress, real inference models, AWS or an actual deployment. It is not proof of a zero-loss or availability objective.
 
-The extension has passed mocked offline tests but **has not been run with Docker**. To run it from the repository root after pulling the reviewed commit and starting Docker Desktop:
+At commit `298d321`, the owner reported 21/21 offline harness tests passing and a successful Docker run: the baseline Elasticsearch checks passed; the real backend served anonymous synthetic search and autocomplete with the broker connection refused at startup; validation and four base-query routes passed; and revoked-key and wrong-CA cases returned sanitized errors. No cleanup failure was reported. This is owner-reported local synthetic evidence, subject to the limitations above. To repeat it from the repository root after pulling the reviewed commit and starting Docker Desktop:
 
 ```bash
 python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v

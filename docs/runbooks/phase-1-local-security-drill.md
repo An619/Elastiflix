@@ -73,7 +73,7 @@ The owner reported that all positive checks and Kibana's wrong-CA check passed. 
 
 The classifier originally recognized `unable to authenticate service account` but not `failed to authenticate service account`. The latter is the wording used in [Elasticsearch 9.1's service-account authentication exception](https://github.com/elastic/elasticsearch/blob/v9.1.0/x-pack/plugin/security/src/main/java/org/elasticsearch/xpack/security/authc/service/ServiceAccountService.java); [Kibana 9.1 includes the Elasticsearch error message in its node-version failure](https://github.com/elastic/kibana/blob/v9.1.0/src/core/packages/elasticsearch/server-internal/src/version_check/ensure_es_version.ts). The matcher now accepts either wording only in conjunction with Kibana's Elasticsearch node-version error. This is a plausible explanation, **not confirmation** of the unseen log. On the corrected rerun, the owner reported all four negative client checks passed; the test remains fail-closed. If it still cannot classify a denial, it now reports only fixed yes/no diagnostic flags; it never prints the log or credential values.
 
-## Synthetic certificate swap and rollback (prepared, not yet run)
+## Synthetic certificate swap and rollback (owner-reported pass)
 
 The optional rotation drill repeats the base Elasticsearch security checks and then operates **only on the newly created, uniquely labeled test container**. It verifies its label and cluster identity, creates a second synthetic self-signed certificate, and checks:
 
@@ -83,7 +83,7 @@ The optional rotation drill repeats the base Elasticsearch security checks and t
 
 It deliberately restarts the single node and therefore **does not demonstrate zero downtime**. These are synthetic self-signed leaf certificates used as trust anchors, not a production PKI or a proof of CA-issued chain rotation. It does not test Elasticsearch inter-node TLS, Kubernetes mounted-secret reload, Kibana/Logstash rollover, expiry, public ingress, AWS or real data. The script removes only resources it creates; no existing resource or secret is selected. Private test keys remain in the temporary test directory and disposable containers and must not be shared. Cleanup is best-effort; inspect only printed unique test names if a cleanup failure is reported. Downloaded images can remain cached.
 
-This extension has passed mocked offline tests but **has not been executed with Docker**. For an owner-run test, after pulling the reviewed commit and starting Docker Desktop:
+The owner reported a passing Docker run: old/new/overlap trust behaved as expected across the synthetic certificate replacement and rollback, and backend search and the synthetic document remained available after each restart. The sandbox ran mocked offline tests only. For an owner-run test, after pulling the reviewed commit and starting Docker Desktop:
 
 ```bash
 python -m unittest discover -s data-loader -p 'test_security_docker_harness.py' -v

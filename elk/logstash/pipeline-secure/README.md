@@ -1,0 +1,7 @@
+# Candidate authenticated Elasticsearch outputs
+
+These are opt-in pipeline candidates, **not wired into Kubernetes or the current demo**. The input/filter and indexing/template behavior match the corresponding checked-in `pipeline/` sources; the output uses full TLS verification, a fixed CA file path and separate required API-key environment placeholders for movies and logs. The two keys must be scoped independently; template installation currently requires additional cluster privileges and must be reviewed or moved to a separate provisioning step. Never commit credential values.
+
+The placeholders have **no default**, but secure deployment also requires an explicitly verified HTTPS `ES_HOST`, Secret injection and CA mounts, lifecycle/rotation, restricted access to process environment, operational privacy, and validation of every client. Environment-based keys are visible to appropriately privileged process/container inspectors; Kubernetes Secret protection and RBAC are required and real mounts have not been tested. There is no safe automatic plaintext fallback. These files alone do not make the deployed output secure and are not production approval.
+
+Before deployment, test both full pipelines (including filters and template behavior) against disposable secured Elasticsearch with scoped roles, wrong CA, wrong hostname, revoked keys and expected privacy outcomes; then validate Kubernetes and all active clients together. The current demo pipeline retains HTTP and is not suitable for public use.

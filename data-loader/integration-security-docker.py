@@ -78,9 +78,9 @@ def expect_tls_failure(url, context):
     raise RuntimeError("Expected TLS certificate verification to fail.")
 
 
-def main(with_clients=False, negative_clients=False, with_rotation=False, with_backend=False, with_loader=False, with_probe=False):
-    if sum(bool(value) for value in (with_clients, with_rotation, with_backend, with_loader, with_probe)) > 1:
-        raise RuntimeError("Run client, rotation, backend, loader and probe drills separately.")
+def main(with_clients=False, negative_clients=False, with_rotation=False, with_backend=False, with_loader=False, with_probe=False, with_pipelines=False):
+    if sum(bool(value) for value in (with_clients, with_rotation, with_backend, with_loader, with_probe, with_pipelines)) > 1:
+        raise RuntimeError("Run client, rotation, backend, loader, probe and pipeline drills separately.")
     if negative_clients and not with_clients:
         raise RuntimeError("Negative client checks require the positive client drill.")
     local.require_local_docker()
@@ -182,7 +182,12 @@ def main(with_clients=False, negative_clients=False, with_rotation=False, with_b
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, first_auth)[0], 401, "Old invalidated key")
             expect_status(request(base + "/synthetic-movies/_search", context, "POST", {"query": {"match_all": {}}}, second_auth)[0], 200, "Replacement key after invalidation")
             print("PASS: scoped reader, denied write/admin, and synthetic API-key overlap/rotation.")
-            if with_probe:
+            if with_pipelines:
+                from types import SimpleNamespace
+                from security_pipeline_drill import run as run_pipelines
+                adapter = SimpleNamespace(docker=docker, identifier=identifier, request=request, expect_status=expect_status)
+                run_pipelines(adapter, temp, cert, network, suffix, label, base, context, auth)
+            elif with_probe:
                 from types import SimpleNamespace
                 from security_probe_drill import run as run_probe
                 adapter = SimpleNamespace(docker=docker, identifier=identifier, request=request,
@@ -229,11 +234,12 @@ def main(with_clients=False, negative_clients=False, with_rotation=False, with_b
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] not in ([], ["--clients"], ["--negative-clients"], ["--rotation"], ["--backend"], ["--loader"], ["--probe"]):
-            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients | --negative-clients | --rotation | --backend | --loader | --probe]")
+        if sys.argv[1:] not in ([], ["--clients"], ["--negative-clients"], ["--rotation"], ["--backend"], ["--loader"], ["--probe"], ["--pipelines"]):
+            raise RuntimeError("Usage: python data-loader/integration-security-docker.py [--clients | --negative-clients | --rotation | --backend | --loader | --probe | --pipelines]")
         main(with_clients=sys.argv[1:] in (["--clients"], ["--negative-clients"]),
              negative_clients=sys.argv[1:] == ["--negative-clients"], with_rotation=sys.argv[1:] == ["--rotation"],
-             with_backend=sys.argv[1:] == ["--backend"], with_loader=sys.argv[1:] == ["--loader"], with_probe=sys.argv[1:] == ["--probe"])
+             with_backend=sys.argv[1:] == ["--backend"], with_loader=sys.argv[1:] == ["--loader"], with_probe=sys.argv[1:] == ["--probe"],
+             with_pipelines=sys.argv[1:] == ["--pipelines"])
     except Exception as error:
         print(f"SECURITY DRILL FAILED: {error}", file=sys.stderr)
         sys.exit(1)

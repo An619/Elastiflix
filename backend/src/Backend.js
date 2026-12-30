@@ -157,7 +157,12 @@ const cacheReady = () => redisClient?.isReady === true;
 // Label cardinality is bounded on purpose: route labels come from a fixed
 // allowlist and everything else collapses to /api/other or /other. Raw paths,
 // query strings, and user input never become label values.
-const metrics = { requestsTotal: 0, searchRequests: 0, cacheHits: 0, errors: 0, redisUp: 0 };
+const metrics = {
+  requestsTotal: 0, searchRequests: 0, cacheHits: 0, errors: 0, redisUp: 0,
+  // Legacy cache-miss-only, best-effort publication. These are not delivery
+  // confirmations or counts of all searches; the queue can still drop events.
+  legacyEventAttempts: 0, legacyEventUnavailable: 0, legacyEventErrors: 0, legacyEventBackpressure: 0,
+};
 const KNOWN_ROUTES = new Set([
   "/",
   "/healthz",
@@ -216,6 +221,21 @@ function renderMetrics() {
     "# HELP elastiflix_redis_up Whether Redis was ready and answered this scrape's INFO request (0 when unavailable, busy or timed out)",
     "# TYPE elastiflix_redis_up gauge",
     `elastiflix_redis_up ${metrics.redisUp}`,
+    "# HELP elastiflix_legacy_event_channel_ready Whether the legacy broker channel is locally available; not an end-to-end delivery check",
+    "# TYPE elastiflix_legacy_event_channel_ready gauge",
+    `elastiflix_legacy_event_channel_ready ${rabbitChannel ? 1 : 0}`,
+    "# HELP elastiflix_legacy_event_attempts_total Eligible legacy cache-miss event publish attempts; not broker-confirmed",
+    "# TYPE elastiflix_legacy_event_attempts_total counter",
+    `elastiflix_legacy_event_attempts_total ${metrics.legacyEventAttempts}`,
+    "# HELP elastiflix_legacy_event_unavailable_total Eligible legacy cache-miss events not sent because the channel was unavailable",
+    "# TYPE elastiflix_legacy_event_unavailable_total counter",
+    `elastiflix_legacy_event_unavailable_total ${metrics.legacyEventUnavailable}`,
+    "# HELP elastiflix_legacy_event_errors_total Synchronous errors attempting legacy event publishing; outcome can be ambiguous",
+    "# TYPE elastiflix_legacy_event_errors_total counter",
+    `elastiflix_legacy_event_errors_total ${metrics.legacyEventErrors}`,
+    "# HELP elastiflix_legacy_event_backpressure_total Legacy publish calls reporting stream backpressure; not a delivery failure count",
+    "# TYPE elastiflix_legacy_event_backpressure_total counter",
+    `elastiflix_legacy_event_backpressure_total ${metrics.legacyEventBackpressure}`,
     "# HELP elastiflix_http_requests_total Total HTTP requests, excluding /metrics scrapes",
     "# TYPE elastiflix_http_requests_total counter",
     `elastiflix_http_requests_total ${metrics.requestsTotal}`,
@@ -315,12 +335,20 @@ const cachedSearch = async (req, res, next) => {
         void cacheOperation(() => redisClient.setEx(cacheKey, 300, JSON.stringify(body)));
       }
 
-      if (rabbitChannel && Array.isArray(body.results)) {
-        try {
-          const message = JSON.stringify({ eventId: crypto.randomUUID(), schemaVersion: 1, count: body.results.length, timestamp: new Date().toISOString() });
-          rabbitChannel.sendToQueue("search_events", Buffer.from(message), { persistent: true });
-        } catch {
-          log.error({ event: "rabbitmq_publish_fail", error: "operation_failed" });
+      if (Array.isArray(body.results)) {
+        if (!rabbitChannel) {
+          metrics.legacyEventUnavailable += 1;
+        } else {
+          metrics.legacyEventAttempts += 1;
+          try {
+            const message = JSON.stringify({ eventId: crypto.randomUUID(), schemaVersion: 1, count: body.results.length, timestamp: new Date().toISOString() });
+            if (rabbitChannel.sendToQueue("search_events", Buffer.from(message), { persistent: true }) === false) {
+              metrics.legacyEventBackpressure += 1;
+            }
+          } catch {
+            metrics.legacyEventErrors += 1;
+            log.error({ event: "rabbitmq_publish_fail", error: "operation_failed" });
+          }
         }
       }
     }

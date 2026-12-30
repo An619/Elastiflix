@@ -37,4 +37,9 @@ test("search continues before queue assertion and after broker disconnect", { ti
   listeners.close();
   assert.equal((await request(app).post("/api/search").send(payload)).status, 200);
   assert.equal(sent.length, 1, "closed channel is not used");
+  const observed = await request(app).get("/metrics");
+  assert.match(observed.text, /^elastiflix_legacy_event_channel_ready 0$/m);
+  assert.match(observed.text, /^elastiflix_legacy_event_unavailable_total 2$/m);
+  assert.match(observed.text, /^elastiflix_legacy_event_attempts_total 1$/m);
+  assert.doesNotMatch(observed.text, /synthetic-broker-failure/);
 });

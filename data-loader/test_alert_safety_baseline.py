@@ -20,6 +20,14 @@ class AlertSafetyBaselineTests(unittest.TestCase):
         # 50%, 80% and 100% of a $50 monthly target.
         self.assertEqual([50 * pct / 100 for pct in (50, 80, 100)], [25, 40, 50])
 
+    def test_legacy_event_alerts_have_bounded_counters_and_do_not_claim_confirmation(self):
+        rules = (ROOT / "kubernetes/monitoring/observability.yaml").read_text(encoding="utf-8")
+        self.assertIn("alert: ElastiflixLegacyEventsSkipped", rules)
+        self.assertIn("increase(elastiflix_legacy_event_unavailable_total[5m])", rules)
+        self.assertIn("alert: ElastiflixLegacyEventPublishError", rules)
+        self.assertIn("increase(elastiflix_legacy_event_errors_total[5m])", rules)
+        self.assertIn("do not measure confirmations", rules)
+
     def test_teardown_runbooks_do_not_instruct_bulk_or_unreviewed_volume_deletion(self):
         for name in ("eks-day.md", "phase-7-finops-demo-cost-controls.md"):
             text = (ROOT / "docs/runbooks" / name).read_text(encoding="utf-8")

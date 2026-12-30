@@ -39,6 +39,7 @@ mock.module("redis", {
 // --- In-memory fake RabbitMQ ---
 const sentMessages = [];
 let failSend = false;
+let applyBackpressure = false;
 const fakeChannel = {
   on() {},
   async assertQueue() {
@@ -47,6 +48,7 @@ const fakeChannel = {
   sendToQueue(queue, content, options) {
     if (failSend) throw new Error("send boom");
     sentMessages.push({ queue, content: content.toString(), options });
+    return !applyBackpressure;
   },
   async close() {},
 };
@@ -165,12 +167,26 @@ describe("Backend with Redis + RabbitMQ (mocked)", () => {
 
   it("survives a failing event publish and still answers", async () => {
     failSend = true;
+    const previous = metrics.legacyEventErrors;
     const res = await request(app)
       .post("/api/search")
       .send({ state: { searchTerm: "publish-error-probe" }, queryConfig: {} });
     failSend = false;
     assert.equal(res.status, 200);
     assert.equal(res.body.results[0].title, "Mocked Title");
+    assert.equal(metrics.legacyEventErrors, previous + 1);
+  });
+
+  it("counts backpressure separately without declaring delivery failure", async () => {
+    applyBackpressure = true;
+    const before = metrics.legacyEventBackpressure;
+    const res = await request(app).post("/api/search").send({state: {searchTerm: "backpressure-private"}, queryConfig: {}});
+    applyBackpressure = false;
+    assert.equal(res.status, 200);
+    assert.equal(metrics.legacyEventBackpressure, before + 1);
+    const scrape = await request(app).get("/metrics");
+    assert.match(scrape.text, /^elastiflix_legacy_event_channel_ready 1$/m);
+    assert.doesNotMatch(scrape.text, /backpressure-private/);
   });
 
   it("exposes Redis reachability as a gauge while scraping succeeds", async () => {

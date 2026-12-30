@@ -142,6 +142,24 @@ spec:
           annotations:
             summary: The backend cannot reach Redis
             description: Redis is an optional dependency (ADR-0004). Caching and cache-hit metrics are degraded; search still works.
+        # Best-effort legacy queue signals: these do not measure confirmations,
+        # drops inside RabbitMQ, or search modes that do not publish events.
+        - alert: ElastiflixLegacyEventsSkipped
+          expr: sum(increase(elastiflix_legacy_event_unavailable_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Some eligible search events were not sent
+            description: A backend skipped legacy cache-miss events because the broker channel was unavailable. Search remains fail-open; event retention is not guaranteed.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        - alert: ElastiflixLegacyEventPublishError
+          expr: sum(increase(elastiflix_legacy_event_errors_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: A search event publish raised an error
+            description: A legacy cache-miss event publish raised a synchronous error. The delivery outcome can be ambiguous; investigate without logging search terms.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
         - alert: ElastiflixBackendHighLatency
           expr: |
             histogram_quantile(

@@ -219,3 +219,39 @@ test("invalid configuration fails before any adapter work", () => {
     assert.throws(() => createEventDispatchWorkerPrototype({ buffer, ...options }), /invalid dispatch worker configuration/);
   }
 });
+
+test("beginDrain refuses new events while retrying and reports only locally drained work", async () => {
+  let available = false;
+  const {clock, worker} = fixture({archive: async () => available});
+  assert.throws(() => worker.beginDrain(), /running/);
+  worker.start(); worker.enqueue(event("1"));
+  assert.equal(worker.beginDrain().bufferDrained, false);
+  assert.deepEqual(worker.enqueue(event("2")), {accepted: false, reason: "closed"});
+  await clock.run();
+  assert.equal(worker.status().lastFailurePhase, "archive");
+  assert.equal(worker.status().bufferDrained, false);
+  available = true; await clock.run();
+  assert.equal(worker.status().bufferDrained, true);
+  assert.equal(worker.status().buffer.degraded, true, "earlier failures remain visible");
+  assert.equal(worker.status().closedRejections, 1);
+  assert.equal(worker.beginDrain().bufferDrained, true);
+  assert.equal(worker.stop().bufferDrained, false);
+});
+
+test("drain remains false for a stalled operation and unknown buffer status", async () => {
+  let release;
+  const {clock, worker} = fixture({archive: () => new Promise(resolve => {release = resolve;})});
+  worker.start(); worker.enqueue(event("1")); await clock.run();
+  worker.beginDrain(); clock.elapse(50);
+  assert.equal(worker.status().stalled, true);
+  assert.equal(worker.status().bufferDrained, false);
+  release(true); await flush();
+  assert.equal(worker.status().bufferDrained, true);
+  worker.stop();
+  const c = fakeClock();
+  const unknown = createEventDispatchWorkerPrototype({buffer: {enqueue() {}, processNext() {}, closeForEnqueue() {}, status() {throw Error("private");}}, ...c});
+  unknown.start();
+  assert.equal(unknown.beginDrain().bufferDrained, false);
+  assert.doesNotMatch(JSON.stringify(unknown.status()), /private/);
+  unknown.stop();
+});

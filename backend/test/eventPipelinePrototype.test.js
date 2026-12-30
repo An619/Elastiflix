@@ -100,3 +100,13 @@ test("invalid setup doesn't attach listeners; shutdown reports undrained archive
   assert.equal(f.objects.size, 0);
   f.pipeline.disposePublisher(); f.channel.emit("close");
 });
+
+test("pipeline drain waits for broker confirmation before reporting its local buffer empty", async () => {
+  const f = fixture(); f.pipeline.start(); f.pipeline.enqueue(body); f.pipeline.beginDrain();
+  assert.equal(f.pipeline.enqueue(body).reason, "closed");
+  await f.timer.run();
+  assert.equal(f.pipeline.status().worker.bufferDrained, false);
+  f.channel.sent[0].callback(null); await flush();
+  assert.equal(f.pipeline.status().worker.bufferDrained, true);
+  close(f);
+});

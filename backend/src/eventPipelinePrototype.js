@@ -39,6 +39,7 @@ export function createEventPipelinePrototype({ store, channel, maxEvents, maxByt
     start: worker.start,
     enqueue: worker.enqueue,
     status: () => ({ worker: worker.status(), publisher: publisher.status() }),
+    beginDrain: worker.beginDrain,
     stop: worker.stop,
     // Only call after the owner has decided how to handle in-flight work.
     disposePublisher: publisher.dispose,

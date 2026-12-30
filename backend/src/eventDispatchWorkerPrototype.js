@@ -22,6 +22,7 @@ export function createEventDispatchWorkerPrototype({
   }
   let running = false;
   let stopped = false;
+  let draining = false;
   let timer = null;
   let inFlight = false;
   let startedAt = null;
@@ -95,7 +96,7 @@ export function createEventDispatchWorkerPrototype({
   }
 
   function enqueue(body) {
-    if (stopped) {
+    if (stopped || draining) {
       closedRejections++;
       return { accepted: false, reason: "closed" };
     }
@@ -119,11 +120,30 @@ export function createEventDispatchWorkerPrototype({
       }
     } catch { snapshot = null; /* never echo an adapter error */ }
     const elapsed = inFlight ? Math.max(0, now() - startedAt) : 0;
+    // Only a local buffer observation, never proof of end-to-end retention,
+    // absence of previous loss, or safety to delete a broker or archive.
+    const bufferDrained = draining && running && !stopped && !inFlight &&
+      snapshot !== null && snapshot.accepting === false && snapshot.inFlight === false &&
+      snapshot.pending === 0 && snapshot.pendingBytes === 0 &&
+      snapshot.awaitingArchive === 0 && snapshot.awaitingPublish === 0;
     return {
-      running, stopped, inFlight, stalled: inFlight && (!Number.isFinite(elapsed) || elapsed >= stalledMs),
+      running, stopped, draining, bufferDrained, inFlight, stalled: inFlight && (!Number.isFinite(elapsed) || elapsed >= stalledMs),
       attempts, consecutiveFailures, lastFailurePhase, closedRejections,
       buffer: snapshot,
     };
+  }
+
+  // Continue existing retries, but refuse all new events immediately. The
+  // caller must stop traffic first, enforce its own deadline, monitor failures,
+  // and decide what to do if a dependency hangs. Never auto-destroy resources.
+  function beginDrain() {
+    if (!running || stopped) throw new Error("dispatch worker must be running to drain");
+    if (!draining) {
+      buffer.closeForEnqueue();
+      draining = true;
+      schedule(0);
+    }
+    return status();
   }
 
   function stop() {
@@ -137,5 +157,5 @@ export function createEventDispatchWorkerPrototype({
     return status();
   }
 
-  return { start, enqueue, status, stop };
+  return { start, enqueue, status, beginDrain, stop };
 }

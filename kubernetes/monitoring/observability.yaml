@@ -160,6 +160,33 @@ spec:
             summary: A search event publish raised an error
             description: A legacy cache-miss event publish raised a synchronous error. The delivery outcome can be ambiguous; investigate without logging search terms.
             runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        # Opt-in archive mode: counters are local and do not prove end-to-end
+        # retention or detect prior process crashes before durable storage.
+        - alert: ElastiflixArchiveEventsRejected
+          expr: sum(increase(elastiflix_archive_event_rejected_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Search events were rejected by the archive buffer
+            description: Archive mode rejected eligible search events. Search remains available but those events may be lost. Investigate storage, broker and buffer status.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        - alert: ElastiflixArchiveDispatchFailure
+          expr: sum(increase(elastiflix_archive_dispatch_failures_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Archive or broker dispatch attempts are failing
+            description: The local archive worker is retrying an event. An archived event may need replay; unarchived buffered events remain at risk on shutdown.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
+        - alert: ElastiflixArchiveDispatchStalled
+          expr: elastiflix_archive_event_stalled == 1
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Archive worker is stalled
+            description: An event operation has not completed within its local stall threshold. Investigate before teardown; an in-flight operation is not cancelled.
+            runbook_url: https://github.com/An619/Elastiflix/blob/main/docs/runbooks/demo-alerts-and-response.md
         - alert: ElastiflixBackendHighLatency
           expr: |
             histogram_quantile(

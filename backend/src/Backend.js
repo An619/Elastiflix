@@ -11,6 +11,8 @@ import { secretValue } from "./secretValue.js";
 import { validateSearchRequest } from "./searchRequestValidation.js";
 import { createSearchAdmission } from "./searchAdmission.js";
 import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
+import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
+import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -95,58 +97,100 @@ if (redisURL) {
 // --- RABBITMQ SETUP (optional, with reconnect-safe handlers) ---
 let rabbitChannel = null;
 let rabbitConnection = null;
+// Legacy mode is unchanged unless explicitly selected at deployment. An
+// invalid/incomplete archive configuration never falls back to legacy events.
+const eventMode = process.env.SEARCH_EVENT_MODE || "legacy";
+let archiveRuntime = null;
 async function connectRabbitMQ() {
   const url = rabbitmqUrl();
   if (!url) {
     log.info({ event: "rabbitmq_disabled", message: "RABBITMQ_URL/RABBITMQ_HOST not set; events disabled" });
     return;
   }
+  let connection = null, channel = null;
   try {
-    const connection = await amqp.connect(url);
+    connection = await amqp.connect(url);
     rabbitConnection = connection;
     let healthy = true;
     connection.on("error", () => {
       healthy = false;
       log.error({ event: "rabbitmq_connection_error", error: "operation_failed" });
       rabbitChannel = null;
+      if (channel) archiveRuntime?.detach(channel);
     });
     connection.on("close", () => {
       healthy = false;
       log.error({ event: "rabbitmq_connection_closed" });
       rabbitChannel = null;
       if (rabbitConnection === connection) rabbitConnection = null;
+      if (channel) archiveRuntime?.detach(channel);
     });
-    const channel = await connection.createChannel();
+    channel = eventMode === "archive" ? await connection.createConfirmChannel() : await connection.createChannel();
     channel.on("error", () => {
       healthy = false;
       log.error({ event: "rabbitmq_channel_error", error: "operation_failed" });
       if (rabbitChannel === channel) rabbitChannel = null;
+      archiveRuntime?.detach(channel);
     });
     channel.on("close", () => {
       healthy = false;
       log.error({ event: "rabbitmq_channel_closed" });
       if (rabbitChannel === channel) rabbitChannel = null;
+      archiveRuntime?.detach(channel);
     });
-    // Publish only after queue assertion completes successfully.
-    await channel.assertQueue("search_events", {
-      durable: true,
-      arguments: {
-        "x-message-ttl": 1000 * 60 * 60 * 24,
-        "x-max-length": 10000,
-        "x-overflow": "drop-head",
-      },
-    });
-    if (healthy) {
-      rabbitChannel = channel;
-      log.info({ event: "rabbitmq_connected" });
+    if (eventMode === "archive") {
+      // Passive existence check only: never declare or alter the versioned
+      // queue here. Queue durability and policy need independent validation.
+      await channel.checkQueue("search_events_v2");
+      if (healthy && archiveRuntime) archiveRuntime.attach(channel);
+    } else {
+      await channel.assertQueue("search_events", {
+        durable: true,
+        arguments: {
+          "x-message-ttl": 1000 * 60 * 60 * 24,
+          "x-max-length": 10000,
+          "x-overflow": "drop-head",
+        },
+      });
+      if (healthy) rabbitChannel = channel;
     }
+    if (healthy) log.info({ event: "rabbitmq_connected" });
   } catch {
     log.error({ event: "rabbitmq_fail", error: "operation_failed" });
+    if (channel) archiveRuntime?.detach(channel);
+    if (rabbitConnection === connection) rabbitConnection = null;
+    try { void connection?.close?.()?.catch(() => {}); } catch { /* cleanup best effort */ }
   }
 }
-// Event storage is best effort; a stalled handshake cannot prevent search.
-// This is one connection attempt, not a reconnect or delivery guarantee.
-void connectRabbitMQ();
+// Startup is nonblocking, even when AWS credentials or broker I/O hang. The
+// mode requires explicit configuration and must not be enabled until its
+// separate resources, IAM, replay, deduplication and costs have been approved.
+async function initializeEventDelivery() {
+  if (eventMode === "legacy") return connectRabbitMQ();
+  if (eventMode !== "archive") {
+    log.error({event: "event_mode_invalid", error: "configuration_invalid"});
+    return;
+  }
+  const bucket = process.env.EVENT_ARCHIVE_BUCKET;
+  const kmsKeyId = process.env.EVENT_ARCHIVE_KMS_KEY_ID;
+  const expectedBucketOwner = process.env.EVENT_ARCHIVE_EXPECTED_BUCKET_OWNER;
+  if (!bucket?.trim() || !kmsKeyId?.trim() || !/^\d{12}$/.test(expectedBucketOwner ?? "") ||
+      process.env.EVENT_ARCHIVE_REGION !== "us-east-2") {
+    log.error({event: "event_archive_config_invalid", error: "configuration_invalid"});
+    return;
+  }
+  try {
+    const {S3Client, PutObjectCommand, HeadObjectCommand} = await import("@aws-sdk/client-s3");
+    const client = new S3Client({region: "us-east-2", maxAttempts: 2});
+    const store = createS3EventArchiveStore({client, PutObjectCommand, HeadObjectCommand, bucket, kmsKeyId, expectedBucketOwner});
+    archiveRuntime = createEventArchiveRuntime({store});
+    archiveRuntime.start();
+    await connectRabbitMQ();
+  } catch {
+    log.error({event: "event_archive_start_failed", error: "operation_failed"});
+  }
+}
+void initializeEventDelivery();
 
 // Share one bounded cache operation across reads, writes and metrics. If one
 // operation hangs, skip later cache work until it settles rather than queueing.
@@ -162,6 +206,7 @@ const metrics = {
   // Legacy cache-miss-only, best-effort publication. These are not delivery
   // confirmations or counts of all searches; the queue can still drop events.
   legacyEventAttempts: 0, legacyEventUnavailable: 0, legacyEventErrors: 0, legacyEventBackpressure: 0,
+  archiveEventAccepted: 0, archiveEventRejected: 0,
 };
 const KNOWN_ROUTES = new Set([
   "/",
@@ -236,6 +281,24 @@ function renderMetrics() {
     "# HELP elastiflix_legacy_event_backpressure_total Legacy publish calls reporting stream backpressure; not a delivery failure count",
     "# TYPE elastiflix_legacy_event_backpressure_total counter",
     `elastiflix_legacy_event_backpressure_total ${metrics.legacyEventBackpressure}`,
+    "# HELP elastiflix_archive_event_accepted_total Eligible events accepted into volatile memory, not necessarily archived",
+    "# TYPE elastiflix_archive_event_accepted_total counter",
+    `elastiflix_archive_event_accepted_total ${metrics.archiveEventAccepted}`,
+    "# HELP elastiflix_archive_event_rejected_total Eligible archive-mode events not accepted into volatile memory",
+    "# TYPE elastiflix_archive_event_rejected_total counter",
+    `elastiflix_archive_event_rejected_total ${metrics.archiveEventRejected}`,
+    "# HELP elastiflix_archive_event_pending Events in the local volatile dispatch buffer, or -1 if archive mode is not initialized",
+    "# TYPE elastiflix_archive_event_pending gauge",
+    `elastiflix_archive_event_pending ${archiveRuntime?.status().worker.buffer?.pending ?? -1}`,
+    "# HELP elastiflix_archive_dispatch_failures_total Failed archive or publish attempts in the current process",
+    "# TYPE elastiflix_archive_dispatch_failures_total counter",
+    `elastiflix_archive_dispatch_failures_total ${archiveRuntime?.status().worker.buffer?.failures ?? 0}`,
+    "# HELP elastiflix_archive_event_dispatched_total Events archived then broker-confirmed by the local worker; not consumer completion",
+    "# TYPE elastiflix_archive_event_dispatched_total counter",
+    `elastiflix_archive_event_dispatched_total ${archiveRuntime?.status().worker.buffer?.delivered ?? 0}`,
+    "# HELP elastiflix_archive_event_stalled Whether the archive worker reports a stalled operation",
+    "# TYPE elastiflix_archive_event_stalled gauge",
+    `elastiflix_archive_event_stalled ${archiveRuntime?.status().worker.stalled ? 1 : 0}`,
     "# HELP elastiflix_http_requests_total Total HTTP requests, excluding /metrics scrapes",
     "# TYPE elastiflix_http_requests_total counter",
     `elastiflix_http_requests_total ${metrics.requestsTotal}`,
@@ -336,7 +399,13 @@ const cachedSearch = async (req, res, next) => {
       }
 
       if (Array.isArray(body.results)) {
-        if (!rabbitChannel) {
+        if (eventMode !== "legacy") {
+          try {
+            const message = Buffer.from(JSON.stringify({ eventId: crypto.randomUUID(), schemaVersion: 1, count: body.results.length, timestamp: new Date().toISOString() }));
+            if (eventMode === "archive" && archiveRuntime?.enqueue(message)?.accepted === true) metrics.archiveEventAccepted += 1;
+            else metrics.archiveEventRejected += 1;
+          } catch { metrics.archiveEventRejected += 1; }
+        } else if (!rabbitChannel) {
           metrics.legacyEventUnavailable += 1;
         } else {
           metrics.legacyEventAttempts += 1;
@@ -400,6 +469,14 @@ async function shutdown(signal) {
   log.info({ event: "shutdown", signal, message: "Shutting down gracefully" });
   if (server) {
     await new Promise((resolve) => server.close(resolve));
+  }
+  // A bounded local drain is not a safe-infrastructure-teardown guarantee.
+  // On timeout, pending unarchived events remain at risk when the process exits.
+  if (archiveRuntime) {
+    const drain = await drainEventArchiveRuntime({runtime: archiveRuntime});
+    const result = archiveRuntime.stop();
+    log.info({event: "event_archive_stopped", drain_state: drain.state,
+      pending: result.buffer?.pending ?? -1, in_flight: result.inFlight});
   }
   try {
     if (redisClient) await redisClient.quit();

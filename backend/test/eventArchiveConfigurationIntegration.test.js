@@ -1,0 +1,22 @@
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import request from "supertest";
+process.env.SEARCH_EVENT_MODE = "archive";
+delete process.env.EVENT_ARCHIVE_BUCKET;
+process.env.EVENT_ARCHIVE_REGION = "us-east-2";
+process.env.RABBITMQ_URL = "amqp://synthetic";
+delete process.env.REDIS_URL; delete process.env.REDIS_HOST;
+let connections = 0;
+mock.module("amqplib", {defaultExport: {connect: async () => {connections++; throw Error("private");}}});
+mock.module("../src/SearchConnector.js", {defaultExport: {onSearch: async () => ({results:[],totalResults:0})}});
+test("incomplete archive settings do not connect, silently fall back or block search", async () => {
+  const {app} = await import("../src/Backend.js");
+  const response = await request(app).post("/api/search").send({state:{searchTerm:"synthetic-private"}, queryConfig:{}});
+  assert.equal(response.status, 200);
+  assert.equal(connections, 0);
+  const scrape = await request(app).get("/metrics");
+  assert.match(scrape.text, /^elastiflix_archive_event_rejected_total 1$/m);
+  assert.match(scrape.text, /^elastiflix_legacy_event_attempts_total 0$/m);
+  assert.match(scrape.text, /^elastiflix_archive_event_pending -1$/m);
+  assert.doesNotMatch(scrape.text, /synthetic-private/);
+});

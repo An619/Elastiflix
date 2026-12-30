@@ -28,6 +28,14 @@ class AlertSafetyBaselineTests(unittest.TestCase):
         self.assertIn("increase(elastiflix_legacy_event_errors_total[5m])", rules)
         self.assertIn("do not measure confirmations", rules)
 
+    def test_archive_event_alerts_report_rejection_failure_and_stall(self):
+        rules = (ROOT / "kubernetes/monitoring/observability.yaml").read_text(encoding="utf-8")
+        for alert in ("ElastiflixArchiveEventsRejected", "ElastiflixArchiveDispatchFailure", "ElastiflixArchiveDispatchStalled"):
+            self.assertIn("alert: " + alert, rules)
+        self.assertIn("increase(elastiflix_archive_event_rejected_total[5m])", rules)
+        self.assertIn("increase(elastiflix_archive_dispatch_failures_total[5m])", rules)
+        self.assertIn("elastiflix_archive_event_stalled == 1", rules)
+
     def test_teardown_runbooks_do_not_instruct_bulk_or_unreviewed_volume_deletion(self):
         for name in ("eks-day.md", "phase-7-finops-demo-cost-controls.md"):
             text = (ROOT / "docs/runbooks" / name).read_text(encoding="utf-8")

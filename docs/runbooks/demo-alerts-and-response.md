@@ -34,3 +34,7 @@ Obtain the complete account inventory and updated regional cost estimate first. 
 ### Legacy event metric limitations
 
 The backend exposes term-free per-process counters for legacy publish attempts, unavailable-channel skips, synchronous publish errors and stream backpressure, plus a local channel-ready gauge. They cover only eligible **lexical cache misses**, not all searches; counters reset on restart. Attempts are not broker confirms, backpressure is not a nack, and the gauge does not prove delivery. The queue can silently expire or drop older events. Candidate alerts for skipped events and synchronous errors rely on Prometheus scrapes and Alertmanager; missing samples, restarts and scheduled downtime can hide increments. Do not calculate total event loss or assert 30-day retention from these signals. No alert is verified until staged scrape, evaluation, routing and email delivery are tested.
+
+### Opt-in archive mode signals
+
+Candidate rules also report archive buffer rejections, dispatch retries and a stalled worker. Accepted events are initially volatile, and a confirmed dispatch is not a consumer acknowledgement or a retention guarantee. Counters reset on restart and may miss loss before the next scrape. Investigate storage and broker availability without exposing terms or credentials; preserve the queue, archive and state. A shutdown drain can time out, and a local empty buffer is not authorization to destroy resources. These rules, email routing, replay and 30-day retention are not deployed or verified.

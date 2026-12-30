@@ -11,6 +11,7 @@
     "test:coverage": "c8 --reporter=lcov --report-dir=coverage node --experimental-test-module-mocks --test"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1199.0",
     "@elastic/search-ui-elasticsearch-connector": "^1.8.0",
     "amqplib": "^2.4.3",
     "cors": "^2.8.5",

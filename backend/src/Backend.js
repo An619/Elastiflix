@@ -10,6 +10,7 @@ import { log, logged } from "./logger.js";
 import { secretValue } from "./secretValue.js";
 import { validateSearchRequest } from "./searchRequestValidation.js";
 import { createSearchAdmission } from "./searchAdmission.js";
+import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -83,9 +84,10 @@ function rabbitmqUrl(readSecretFile) {
 let redisClient = null;
 const redisURL = redisUrl();
 if (redisURL) {
-  redisClient = createClient({ url: redisURL });
+  redisClient = createClient({ url: redisURL, disableOfflineQueue: true });
   redisClient.on("error", () => log.error({ event: "redis_error", error: "operation_failed" }));
-  await redisClient.connect().catch(() => log.error({ event: "redis_connect_fail", error: "operation_failed" }));
+  // Cache availability must never block the listening socket at startup.
+  void redisClient.connect().catch(() => log.error({ event: "redis_connect_fail", error: "operation_failed" }));
 } else {
   log.info({ event: "redis_disabled", message: "REDIS_URL/REDIS_HOST not set; caching disabled" });
 }
@@ -100,41 +102,56 @@ async function connectRabbitMQ() {
     return;
   }
   try {
-    rabbitConnection = await amqp.connect(url);
-    rabbitConnection.on("error", () => {
+    const connection = await amqp.connect(url);
+    rabbitConnection = connection;
+    let healthy = true;
+    connection.on("error", () => {
+      healthy = false;
       log.error({ event: "rabbitmq_connection_error", error: "operation_failed" });
       rabbitChannel = null;
     });
-    rabbitConnection.on("close", () => {
+    connection.on("close", () => {
+      healthy = false;
       log.error({ event: "rabbitmq_connection_closed" });
       rabbitChannel = null;
-      rabbitConnection = null;
+      if (rabbitConnection === connection) rabbitConnection = null;
     });
-    rabbitChannel = await rabbitConnection.createChannel();
-    rabbitChannel.on("error", () => {
+    const channel = await connection.createChannel();
+    channel.on("error", () => {
+      healthy = false;
       log.error({ event: "rabbitmq_channel_error", error: "operation_failed" });
-      rabbitChannel = null;
+      if (rabbitChannel === channel) rabbitChannel = null;
     });
-    rabbitChannel.on("close", () => {
+    channel.on("close", () => {
+      healthy = false;
       log.error({ event: "rabbitmq_channel_closed" });
-      rabbitChannel = null;
+      if (rabbitChannel === channel) rabbitChannel = null;
     });
-    // TTL + max-length so an unconsumed queue cannot grow forever.
-    await rabbitChannel.assertQueue("search_events", {
+    // Publish only after queue assertion completes successfully.
+    await channel.assertQueue("search_events", {
       durable: true,
       arguments: {
-        "x-message-ttl": 1000 * 60 * 60 * 24, // 24h
+        "x-message-ttl": 1000 * 60 * 60 * 24,
         "x-max-length": 10000,
         "x-overflow": "drop-head",
       },
     });
-    log.info({ event: "rabbitmq_connected" });
+    if (healthy) {
+      rabbitChannel = channel;
+      log.info({ event: "rabbitmq_connected" });
+    }
   } catch {
     log.error({ event: "rabbitmq_fail", error: "operation_failed" });
   }
 }
-// AWAIT the connection before starting the app
-await connectRabbitMQ();
+// Event storage is best effort; a stalled handshake cannot prevent search.
+// This is one connection attempt, not a reconnect or delivery guarantee.
+void connectRabbitMQ();
+
+// Share one bounded cache operation across reads, writes and metrics. If one
+// operation hangs, skip later cache work until it settles rather than queueing.
+const cacheOperation = createOptionalDependencyGate(100);
+const cacheReady = () => redisClient?.isReady === true;
 
 // --- METRICS (Prometheus text format, no dependency) ---
 // Label cardinality is bounded on purpose: route labels come from a fixed
@@ -196,7 +213,7 @@ app.use((req, res, next) => {
 
 function renderMetrics() {
   const lines = [
-    "# HELP elastiflix_redis_up Whether the Redis server answered this scrape's INFO request (0 when Redis is unconfigured or unreachable)",
+    "# HELP elastiflix_redis_up Whether Redis was ready and answered this scrape's INFO request (0 when unavailable, busy or timed out)",
     "# TYPE elastiflix_redis_up gauge",
     `elastiflix_redis_up ${metrics.redisUp}`,
     "# HELP elastiflix_http_requests_total Total HTTP requests, excluding /metrics scrapes",
@@ -241,13 +258,9 @@ app.get("/metrics", async (req, res) => {
   // Redis reachability is probed at scrape time so a dead cache is visible as
   // a gauge rather than as an absence of series. Any failure is reported as 0
   // and must never break the scrape.
-  if (redisClient && typeof redisClient.info === "function") {
-    try {
-      await redisClient.info();
-      metrics.redisUp = 1;
-    } catch {
-      metrics.redisUp = 0;
-    }
+  if (cacheReady() && typeof redisClient.info === "function") {
+    const result = await cacheOperation(() => redisClient.info());
+    metrics.redisUp = result.ok ? 1 : 0;
   } else {
     metrics.redisUp = 0;
   }
@@ -266,9 +279,10 @@ const cachedSearch = async (req, res, next) => {
   if (!searchTerm) return next();
 
   const cacheKey = `search:${crypto.createHash("sha256").update(JSON.stringify({ state, queryConfig })).digest("hex")}`;
-  if (redisClient) {
+  if (cacheReady()) {
     try {
-      const cachedData = await redisClient.get(cacheKey);
+      const cached = await cacheOperation(() => redisClient.get(cacheKey));
+      const cachedData = cached.ok ? cached.value : null;
       if (cachedData) {
         metrics.cacheHits += 1;
         const body = JSON.parse(cachedData);
@@ -297,8 +311,8 @@ const cachedSearch = async (req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = (body) => {
     if (body && body.results) {
-      if (redisClient) {
-        redisClient.setEx(cacheKey, 300, JSON.stringify(body)).catch(() => { });
+      if (cacheReady()) {
+        void cacheOperation(() => redisClient.setEx(cacheKey, 300, JSON.stringify(body)));
       }
 
       if (rabbitChannel && Array.isArray(body.results)) {

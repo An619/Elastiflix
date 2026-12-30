@@ -16,6 +16,7 @@ const store = new Map();
 let failGet = false;
 let failInfo = false;
 const fakeClient = {
+  isReady: true,
   on() {},
   async connect() {},
   async quit() {},

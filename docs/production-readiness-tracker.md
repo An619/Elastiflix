@@ -24,13 +24,13 @@ This tracker is a plan, not a claim that controls are deployed or verified. Exis
 | 0 | Agree production requirements and baseline | **Complete — limited planning sign-off** | Product and operator decisions | [Owner sign-off and deferred gates](phase-0-decision-and-exit-review.md); not production approval |
 | 1 | Secure access, identity, secrets and traffic | In progress — local TLS drill passed; staging and other controls pending | Phase 0 planning decisions | [Phase 1 security plan](security/phase-1-security-implementation-plan.md); owner |
 | 2 | Protect data and prove recovery | In progress — event retention and backup designs, isolated tests | Phases 0–1; approved backup destination | [Event retention design](security/search-event-retention-design.md); [backup design](security/protected-backup-and-restore-design.md); [architecture review](security/backup-architecture-review.md); no AWS restore test |
-| 3 | Remove critical single points of failure | Not started | Phase 0 objectives; Phase 2 recovery design | Unassigned |
-| 4 | Harden application and dependency failures | Not started | Phase 0; coordinate with Phases 1 and 3 | Unassigned |
-| 5 | Make infrastructure and delivery reproducible | Not started | Phase 0; coordinate with Phases 1–4 | Unassigned |
-| 6 | Establish observability and incident response | Not started | Phase 0; integrate with Phases 2–5 | Unassigned |
+| 3 | Remove critical single points of failure | In progress — architecture and recovery objectives identified; failure testing pending | Phase 0 objectives; Phase 2 recovery design | Unassigned |
+| 4 | Harden application and dependency failures | In progress — local validation, admission and dependency-failure changes; staging pending | Phase 0; coordinate with Phases 1 and 3 | Unassigned |
+| 5 | Make infrastructure and delivery reproducible | In progress — local planning and review; release verification pending | Phase 0; coordinate with Phases 1–4 | Unassigned |
+| 6 | Establish observability and incident response | In progress — local alerts and runbooks; delivery and staging pending | Phase 0; integrate with Phases 2–5 | Unassigned |
 | 7 | Prove readiness and approve release | Not started | Phases 0–6 or approved exceptions | Unassigned |
 
-Phases can overlap where safe. Phase 7 is the release gate; a phase is not verified merely because its code was merged.
+Phases can overlap where safe. Phase 7 is the release gate; a phase is not verified merely because its code was merged. The [cross-phase staging evidence plan](runbooks/cross-phase-staging-evidence.md) collects AWS-dependent checks into one ordered exercise after a specific reviewed plan and explicit owner approval.
 
 ## Phase 0 — Requirements, ownership and baseline
 

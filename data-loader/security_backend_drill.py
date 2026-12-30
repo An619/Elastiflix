@@ -181,8 +181,13 @@ def run(drill, temp, cert, network, suffix, label, valid_key, revoked_key):
             drill.docker(["cp", str(secrets_root), container + ":/run/"], 60)
             drill.docker(["start", container], 60)
             port = wait_backend(drill, container)
-            if not observed_broker_failure(container, api_key):
-                raise RuntimeError("Disposable backend did not report the expected synthetic broker connection failure.")
+            # Startup no longer waits for optional brokers, so health can be
+            # available before the refused connection is logged.
+            deadline = time.monotonic() + 20
+            while not observed_broker_failure(container, api_key):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Disposable backend did not report the expected synthetic broker connection failure.")
+                time.sleep(0.5)
             status, response = backend_request(port, "/api/search", SEARCH_BODY)
             if key == "backend-good":
                 drill.expect_status(status, 200, "Anonymous synthetic backend search")

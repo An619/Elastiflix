@@ -122,3 +122,17 @@ Term-free per-process metrics expose accepted/rejected events, pending work, wor
 Archive mode now supervises a dedicated confirm connection and retries failed connection/channel checks with capped backoff. It passively checks the versioned queue rather than declaring or changing it. A hung connection or cleanup is not duplicated; a stalled metric and candidate alert expose the condition. Mocked tests cover reconnect, stale events, failure, shutdown and full-buffer fail-open behavior, but real RabbitMQ reconnect and Kubernetes behavior remain unverified. Legacy mode still uses one connection attempt.
 
 `backend/src/eventReplayWorker.js` adds a bounded full-scan replay scheduler with backoff, repeated scans and stalled/failure status. It is **not wired into the running application or AWS**, because actual replay-generation management, a single active worker or lease, and durable consumer-side idempotency must be implemented and validated first. Multiple workers, normal live dispatch followed by replay, and crashes between a broker confirm and marker creation can all duplicate messages. Repeated full scans generate S3/KMS traffic and costs. Unit tests use fake storage; marker durability, scan cadence and the 30-day recovery objective are unverified.
+
+### Duplicate-safe event index preparation
+
+`backend/src/elasticsearchEventIndexStore.js` can be used with the manual-ack consumer to create one **term-free** Elasticsearch document per event ID. Elasticsearch create-only conflicts trigger a realtime GET; only an exact canonical event and matching checksum are treated as a duplicate. Conflict, unauthorized, missing or ambiguous responses do not acknowledge the broker delivery. Tests cover concurrent duplicate deliveries, conflicting IDs, ambiguous writes and a local synthetic HTTPS server using the official Elasticsearch client. The index is a query projection, **not** the durable S3 archive or proof of 30-day retention.
+
+This guarantee requires all consumers to target the **same pre-created concrete index**, with no alias, rollover, data stream, premature index deletion or writes by untrusted identities. A wrong alias can already receive a write before the adapter sees the returned concrete index and halts. Configure least-privilege identity and cluster auto-creation rules so the writer cannot create indices, update, overwrite or delete documents; configure mappings and retention separately. Replaying after deduplication documents expire can count an event again. Other effects or consumers need their own atomic idempotency. The store and replay scheduler are not wired into a deployed worker and are not yet proven with real Elasticsearch.
+
+The optional disposable local ES 9.1 drill can be run from the repository root, after `npm ci` in `backend/`, Docker Desktop and the existing security-drill prerequisites are available:
+
+```sh
+python data-loader/integration-security-docker.py --event-index
+```
+
+It creates a random synthetic index and scoped temporary API key in a new disposable ES container, uses verified HTTPS, tests duplicate/conflicting IDs and concurrent creates, and checks the final unique document count. The parent harness removes only its own disposable resources. The new drill has **not** been run against Docker in the agent environment; the HTTPS mock is not Elasticsearch evidence. It does not test RabbitMQ, automatic replay, cluster policy, index deletion/rollover, retained AWS data or 30-day storage.

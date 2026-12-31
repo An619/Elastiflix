@@ -7,9 +7,7 @@ import { Readable } from "node:stream";
 import { GetObjectCommand, PutObjectCommand, HeadObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { archiveDelivery } from "../src/eventArchiveContract.js";
 import { createS3EventArchiveStore } from "../src/s3EventArchiveStore.js";
-import { createS3EventArchiveSource } from "../src/s3EventArchiveSource.js";
-import { createS3ReplayMarkerStore } from "../src/s3ReplayMarkerStore.js";
-import { createEventReplayService } from "../src/eventReplayService.js";
+import { createS3EventReplayService } from "../src/s3EventReplayService.js";
 
 const id="c99c7991-a39f-4f37-bf0b-8b6e7c4ed0c1";
 const body=Buffer.from(JSON.stringify({eventId:id,schemaVersion:1,count:1,timestamp:"2026-01-01T00:00:00.000Z"}));
@@ -47,8 +45,6 @@ function fakeS3() {
 test("archive and replay use SDK adapters; lost marker response is resolved by retry",async()=>{
   const client=fakeS3(), shared={client,bucket:"synthetic",expectedBucketOwner:"123456789012"};
   const store=createS3EventArchiveStore({...shared,PutObjectCommand,HeadObjectCommand,kmsKeyId:"synthetic-key"});
-  const source=createS3EventArchiveSource({...shared,ListObjectsV2Command,GetObjectCommand});
-  const markers=createS3ReplayMarkerStore({...shared,GetObjectCommand,PutObjectCommand,kmsKeyId:"synthetic-key",generation:"test-1"});
   let acknowledgements=0;
   assert.equal((await archiveDelivery({body,store,acknowledge:async()=>{acknowledgements++;}})).duplicate,false);
   assert.equal((await archiveDelivery({body,store,acknowledge:async()=>{acknowledgements++;}})).duplicate,true);
@@ -57,8 +53,10 @@ test("archive and replay use SDK adapters; lost marker response is resolved by r
   Object.assign(channel,{async checkQueue(name){assert.equal(name,"search_events_v2");},waitForConfirms(){},
     sendToQueue(queue,bytes,options,callback){assert.deepEqual(bytes,body);publications++;callback(null);return true;}});
   const conn=Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){this.emit("close");channel.emit("close");}});
-  const service=createEventReplayService({source,markers,connect:async()=>conn,
+  const beforeStart=client.requests.length;
+  const service=createS3EventReplayService({client,archiveBucket:"synthetic",markerBucket:"synthetic",expectedBucketOwner:"123456789012",kmsKeyId:"synthetic-key",generation:"test-1",connect:async()=>conn,
     workerOptions:{...workerClock,retryMs:1,stepDelayMs:1,scanIntervalMs:1000},supervisorOptions:brokerClock});
+  assert.equal(service.status().started,false); assert.equal(client.requests.length,beforeStart);
   service.start();
   try {
     await brokerClock.run(); await workerClock.run();

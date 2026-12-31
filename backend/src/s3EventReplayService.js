@@ -1,6 +1,6 @@
-// Offline composition only: no resources, connections or timers are created
-// until a caller explicitly starts the returned service. Not a deployment entry
-// point; ownership, distributed singleton and operational controls are absent.
+// Composed S3 replay candidate: no resources, connections or timers are created
+// until a caller explicitly starts it. The separate opt-in process is not a
+// deployment approval; singleton and operational controls remain absent.
 import { ListObjectsV2Command, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { createS3EventArchiveSource } from "./s3EventArchiveSource.js";
 import { createS3ReplayMarkerStore } from "./s3ReplayMarkerStore.js";

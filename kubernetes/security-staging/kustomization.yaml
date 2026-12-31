@@ -1,0 +1,8 @@
+# GENERATED SYNTHETIC STAGING CANDIDATE: not approved for deployment.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- workloads.yaml
+- configmaps.yaml
+- network-policy.yaml

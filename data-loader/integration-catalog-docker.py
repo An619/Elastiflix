@@ -6,6 +6,7 @@ Docker network and synthetic Elasticsearch instance. No existing Docker
 resources, clusters, application indexes, aliases or Terraform state are used.
 """
 import gzip
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -74,6 +75,69 @@ def prepare_dataset(data_path, ndjson_path):
             expected[key] = {"id": key, "title": title, "vote_average": vote, "user_score": float(vote)}
             out.write(json.dumps(movie, ensure_ascii=False, allow_nan=False) + "\n")
     return movies, expected, digest
+
+
+def expected_full_catalog(movies):
+    """Expected source for this exact Logstash transformation; fail closed.
+
+    No inference/runtime enrichment is assumed. Different source schemas or
+    transformations require a review rather than silent projection away.
+    """
+    expected = {}
+    forbidden = {"@version", "event", "log", "host", "path", "@timestamp", "user_score"}
+    for movie in movies:
+        if not isinstance(movie, dict) or forbidden.intersection(movie):
+            raise RuntimeError("Catalog contains a field requiring transformation review.")
+        date = movie.get("release_date")
+        try:
+            if not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date):
+                raise ValueError("invalid date")
+            datetime.date.fromisoformat(date)
+            doc_id = movie["id"]
+            vote = movie["vote_average"]
+            if isinstance(doc_id, bool) or not isinstance(doc_id, (int, str)) or not str(doc_id).strip():
+                raise ValueError("invalid id")
+            if isinstance(vote, bool) or not isinstance(vote, (int, float)):
+                raise ValueError("invalid vote")
+            document = dict(movie)
+            document["id"] = str(doc_id)
+            document["user_score"] = float(vote)
+            document["@timestamp"] = date + "T00:00:00.000Z"
+            # Reject non-finite data before expected comparisons are created.
+            json.dumps(document, allow_nan=False)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            raise RuntimeError("Catalog contains values requiring transformation review.") from None
+        if document["id"] in expected:
+            raise RuntimeError("Catalog has duplicate IDs.")
+        expected[document["id"]] = document
+    if not expected:
+        raise RuntimeError("Catalog must not be empty.")
+    return expected
+
+
+def verify_full_catalog(fetch, expected, index=INDEX, batch_size=250):
+    """Compare all expected _source fields through bounded disposable _mget calls.
+
+    The preceding complete match-all search verifies no extra IDs. This pass
+    must run on an isolated, quiescent index, not a concurrently modified one.
+    Errors report counts, never document content.
+    """
+    if not isinstance(expected, dict) or not expected or type(batch_size) is not int or not 1 <= batch_size <= 500:
+        raise ValueError("invalid full-catalog comparison")
+    ids = list(expected)
+    for offset in range(0, len(ids), batch_size):
+        chunk = ids[offset:offset + batch_size]
+        result = fetch(chunk)
+        if not isinstance(result, dict) or not isinstance(result.get("docs"), list) or len(result["docs"]) != len(chunk):
+            raise RuntimeError("Incomplete full-catalog response.")
+        hits = []
+        for item in result["docs"]:
+            if not isinstance(item, dict) or item.get("found") is not True or "error" in item:
+                raise RuntimeError("Missing or failed full-catalog response.")
+            hits.append({"_index": item.get("_index"), "_id": item.get("_id"), "_source": item.get("_source")})
+        comparison = compare_candidate({key: expected[key] for key in chunk}, hits, index)
+        if not comparison["verified"]:
+            raise RuntimeError(f"Full-catalog source comparison failed: {comparison}")
 
 
 def contains_expected(actual, expected):
@@ -200,13 +264,16 @@ def main():
                 method="POST", data={"size": len(expected), "track_total_hits": True,
                     "_source": ["id", "title", "vote_average", "user_score"], "query": {"match_all": {}}})
             verify_catalog(result, expected)
+            full_expected = expected_full_catalog(movies)
+            verify_full_catalog(lambda ids: local.http_json(base + "/" + INDEX + "/_mget", method="POST",
+                data={"ids": ids}), full_expected)
             for movie in movies[:3]:
                 response = local.http_json(base + "/" + INDEX + "/_search?allow_partial_search_results=false",
                     method="POST", data={"size": 100, "track_total_hits": True,
                         "_source": ["id", "title"], "query": {"match_phrase": {"title": movie["title"]}}})
                 verify_search(response, movie["id"])
-            print(f"PASS: {len(expected)} catalog IDs and selected fields, project mappings, and 3 title searches.")
-            print("Local rebuild only: no AWS, full-document equality, snapshot restore, app-level search, cutover or zero-downtime claim.")
+            print(f"PASS: {len(expected)} catalog IDs and full expected source documents, project mappings, and 3 title searches.")
+            print("Local rebuild only: no live-index parity, AWS, inference, app-level search, cutover or zero-downtime claim.")
     except Exception:
         if logstash_id:
             logs = subprocess.run(["docker", "logs", "--tail", "40", logstash_id], capture_output=True, text=True)

@@ -88,5 +88,55 @@ class CatalogHarnessTests(unittest.TestCase):
                 catalog.wait_for_catalog("http://127.0.0.1:1234", "fake-id", 1, timeout=1)
 
 
+class FullCatalogParityTests(unittest.TestCase):
+    def setUp(self):
+        self.movies = [{"id":1,"title":"Synthetic","vote_average":7.5,"release_date":"2024-02-29",
+                        "overview":"original","genres":["Drama"],"nested":{"value":3}},
+                       {"id":2,"title":"Second","vote_average":0.0,"release_date":"2020-01-01"}]
+        self.expected=catalog.expected_full_catalog(self.movies)
+
+    def fetch(self, ids):
+        return {"docs":[{"_index":catalog.INDEX,"_id":key,"found":True,"_source":self.expected[key]} for key in ids]}
+
+    def test_all_fields_compared_in_bounded_chunks(self):
+        calls=[]
+        def fetch(ids):
+            calls.append(ids)
+            return self.fetch(ids)
+        catalog.verify_full_catalog(fetch,self.expected,batch_size=1)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(self.expected["1"]["@timestamp"],"2024-02-29T00:00:00.000Z")
+        self.assertEqual(self.expected["1"]["id"],"1")
+        self.assertEqual(self.expected["1"]["user_score"],7.5)
+        self.assertEqual(self.movies[0]["id"],1)
+
+    def test_corruption_missing_unexpected_and_wrong_index_fail(self):
+        for mode in ("corrupt","missing","extra","index","incomplete"):
+            def fetch(ids):
+                response=self.fetch(ids)
+                if mode=="corrupt":response["docs"][0]["_source"]={**response["docs"][0]["_source"],"overview":"changed"}
+                if mode=="missing":response["docs"][0]["found"]=False
+                if mode=="extra":response["docs"][0]["_source"]={**response["docs"][0]["_source"],"extra":1}
+                if mode=="index":response["docs"][0]["_index"]="other"
+                if mode=="incomplete":response["docs"].pop()
+                return response
+            with self.subTest(mode=mode),self.assertRaises(RuntimeError):
+                catalog.verify_full_catalog(fetch,self.expected)
+
+    def test_unknown_transformations_and_bad_dates_fail_closed(self):
+        for change in ({"host":"unexpected"},{"release_date":"2023-02-29"},
+                       {"vote_average":float("nan")},{"user_score":1}):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):
+                catalog.expected_full_catalog([{**self.movies[0],**change}])
+        with self.assertRaises(RuntimeError):
+            catalog.expected_full_catalog([self.movies[0],self.movies[0]])
+
+    def test_reviewed_seed_supports_full_expected_transform(self):
+        self.assertEqual(catalog.sha256_file(catalog.DATASET),catalog.EXPECTED_SHA256)
+        with gzip.open(catalog.DATASET,"rt",encoding="utf-8") as stream:
+            movies=json.load(stream)
+        self.assertEqual(len(catalog.expected_full_catalog(movies)),6959)
+
+
 if __name__ == "__main__":
     unittest.main()

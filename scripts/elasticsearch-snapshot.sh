@@ -20,6 +20,7 @@ Required environment:
   ES_URL                 HTTPS URL for the Elasticsearch endpoint
   ES_API_KEY_FILE        File containing a least-privilege Elasticsearch API key
   ES_CA_FILE             Trusted CA certificate for Elasticsearch HTTPS
+  python3                Required for JSON response validation
 
 Required only for `register`:
   SNAPSHOT_BUCKET         Existing, approved S3 bucket
@@ -66,6 +67,7 @@ ES_URL=${ES_URL%/}
 [[ -r "$ES_API_KEY_FILE" ]] || fail "API key file is not readable: $ES_API_KEY_FILE"
 [[ -r "$ES_CA_FILE" ]] || fail "CA file is not readable: $ES_CA_FILE"
 command -v curl >/dev/null 2>&1 || fail "curl is required"
+command -v python3 >/dev/null 2>&1 || fail "python3 is required for snapshot response validation"
 
 for value in "$SNAPSHOT_REPOSITORY" "$SNAPSHOT_POLICY_ID" "$ES_INDEX" "$RESTORE_TARGET_INDEX"; do
   [[ "$value" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid repository, policy, index, or cluster identifier: $value"
@@ -142,7 +144,11 @@ JSON
 {"indices":"$ES_INDEX","ignore_unavailable":false,"include_global_state":false,"partial":false}
 JSON
 )
-    request PUT "/_snapshot/$SNAPSHOT_REPOSITORY/$snapshot?wait_for_completion=true" "$body"
+    result=$(request PUT "/_snapshot/$SNAPSHOT_REPOSITORY/$snapshot?wait_for_completion=true" "$body") || fail "snapshot request failed; its outcome may be unknown"
+    if ! printf '%s' "$result" | python3 "$(dirname "$0")/validate-snapshot-response.py" created "$snapshot"; then
+      fail "snapshot response was not a complete success; do not treat it as a verified backup"
+    fi
+    printf '%s\n' "$result"
     ;;
   list)
     request GET "/_snapshot/$SNAPSHOT_REPOSITORY/_all"
@@ -152,7 +158,9 @@ JSON
     expected="RESTORE $ES_INDEX into $RESTORE_TARGET_INDEX from $snapshot"
     [[ ${CONFIRM_RESTORE:-} == "$expected" ]] || fail "set CONFIRM_RESTORE='$expected' after reviewing the restore runbook"
     snapshot_status=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --cacert "$ES_CA_FILE" --header "@$auth_header_file" --header 'Accept: application/json' --url "${ES_URL}/_snapshot/${SNAPSHOT_REPOSITORY}/${snapshot}/_status") || fail "could not read snapshot status"
-    printf '%s' "$snapshot_status" | grep -Eq '"state"[[:space:]]*:[[:space:]]*"SUCCESS"' || fail "snapshot is not marked SUCCESS; refusing restore"
+    if ! printf '%s' "$snapshot_status" | python3 "$(dirname "$0")/validate-snapshot-response.py" status "$snapshot"; then
+      fail "snapshot is not marked SUCCESS with the expected identity; refusing restore"
+    fi
     index_status=$(curl --silent --show-error --connect-timeout 10 --max-time 30 --cacert "$ES_CA_FILE" --header "@$auth_header_file" --output /dev/null --write-out '%{http_code}' --url "${ES_URL}/${RESTORE_TARGET_INDEX}") || fail "could not check target index"
     [[ "$index_status" == 404 ]] || fail "target index already exists or its state is unknown (HTTP $index_status); preserve it and perform a reviewed cutover"
     if [[ "$RESTORE_TARGET_INDEX" == "$ES_INDEX" ]]; then

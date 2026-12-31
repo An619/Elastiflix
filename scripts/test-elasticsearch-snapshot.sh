@@ -39,7 +39,13 @@ done
 printf 'request=%s %s\n' "$method" "$url" >> "$CURL_CAPTURE"
 [[ -z "$body" ]] || printf 'body=%s\n' "$body" >> "$CURL_CAPTURE"
 if [[ "$url" == */_status ]]; then
-  printf '%s\n' "${MOCK_SNAPSHOT_STATUS:-{\"snapshots\":[{\"state\":\"SUCCESS\"}]}}"
+  if [[ -n ${MOCK_SNAPSHOT_STATUS+x} ]]; then printf '%s\n' "$MOCK_SNAPSHOT_STATUS"; else
+    printf '%s\n' '{"snapshots":[{"snapshot":"elastiflix-manual-test","state":"SUCCESS"}]}'
+  fi
+elif [[ "$method" == PUT && "$url" == *'?wait_for_completion=true' ]]; then
+  if [[ -n ${MOCK_CREATE_RESPONSE+x} ]]; then printf '%s\n' "$MOCK_CREATE_RESPONSE"; else
+    printf '%s\n' '{"snapshot":{"snapshot":"elastiflix-manual-test","state":"SUCCESS","shards":{"total":1,"successful":1,"failed":0}}}'
+  fi
 elif [[ "$write_out" == '%{http_code}' ]]; then
   printf '%s' "${MOCK_INDEX_STATUS:-404}"
 else
@@ -103,6 +109,33 @@ if run_script apply-policy >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
 fi
 assert_contains 'existing policies are not changed' "$TEMP_DIR/err"
 [[ ! -s "$TEMP_DIR/curl.log" ]] || { echo 'Disabled policy made an HTTP request' >&2; exit 1; }
+
+# HTTP 200 alone is not a successful backup: require exact snapshot and shards.
+: > "$TEMP_DIR/curl.log"
+run_script snapshot elastiflix-manual-test >"$TEMP_DIR/out"
+assert_contains '"state":"SUCCESS"' "$TEMP_DIR/out"
+for response in \
+  '{"snapshot":{"snapshot":"elastiflix-manual-test","state":"PARTIAL","shards":{"total":1,"successful":0,"failed":1}}}' \
+  '{"snapshot":{"snapshot":"wrong","state":"SUCCESS","shards":{"total":1,"successful":1,"failed":0}}}' \
+  '{"snapshot":{"snapshot":"elastiflix-manual-test","state":"SUCCESS","shards":{"total":1,"successful":0,"failed":0}}}' \
+  'not-json'; do
+  if MOCK_CREATE_RESPONSE="$response" run_script snapshot elastiflix-manual-test >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+    echo 'Incomplete or invalid snapshot response unexpectedly accepted' >&2; exit 1
+  fi
+  assert_contains 'not a complete success' "$TEMP_DIR/err"
+done
+
+# Nested SUCCESS cannot authorize restore from a FAILED snapshot.
+: > "$TEMP_DIR/curl.log"
+if CONFIRM_RESTORE='RESTORE elastiflix-movies into elastiflix-movies from elastiflix-manual-test' \
+  MOCK_SNAPSHOT_STATUS='{"snapshots":[{"snapshot":"elastiflix-manual-test","state":"FAILED","nested":{"state":"SUCCESS"}}]}' \
+  run_script restore elastiflix-manual-test >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then
+  echo 'Nested success unexpectedly authorized restore' >&2; exit 1
+fi
+assert_contains 'snapshot is not marked SUCCESS' "$TEMP_DIR/err"
+if grep -Fq '/_restore?wait_for_completion=true' "$TEMP_DIR/curl.log"; then
+  echo 'Invalid snapshot triggered restore request' >&2; exit 1
+fi
 
 : > "$TEMP_DIR/curl.log"
 if run_script restore elastiflix-manual-test >"$TEMP_DIR/out" 2>"$TEMP_DIR/err"; then

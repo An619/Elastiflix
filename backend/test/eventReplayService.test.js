@@ -57,3 +57,38 @@ test("unavailable broker retains replay work and schedules retries without loggi
   assert.doesNotMatch(JSON.stringify(service.status()),/synthetic-private/);
   service.stop(); assert.throws(()=>service.start());
 });
+
+test("ambiguous marker write replays the confirmed event and the consumer deduplicates it", async () => {
+  const workerClock=clock(), brokerClock=clock(), channel=new ConfirmChannel();
+  const conn=Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){this.emit("close");channel.emit("close");}});
+  let marker=null, writes=0;
+  const markers={async read(){return marker;},async create({sha256}) {
+    writes++;
+    if (writes===1) throw Error("synthetic marker outage");
+    marker={sha256}; return {created:true};
+  }};
+  const source={async *[Symbol.asyncIterator](){yield record;}};
+  const service=createEventReplayService({source,markers,connect:async()=>conn,
+    workerOptions:{...workerClock,retryMs:1,stepDelayMs:1},supervisorOptions:brokerClock});
+  service.start();
+  try {
+    await brokerClock.run(); await workerClock.run();
+    assert.equal(channel.sent.length,1);
+    assert.equal(service.status().worker.lastFailure,"marker_write");
+    assert.equal(marker,null);
+    await workerClock.run();
+    assert.equal(channel.sent.length,2);
+    assert.ok(marker);
+    await workerClock.run();
+    assert.equal(service.status().worker.scansCompleted,1);
+    const docs=new Map();
+    const client={async create({index,id,document}) {if(docs.has(id)) throw {meta:{statusCode:409}};docs.set(id,document);return {_index:index,_id:id,result:"created"};},
+      async get({index,id}) {return {_index:index,_id:id,found:true,_source:docs.get(id)};}};
+    const store=createElasticsearchEventIndexStore({client,index});
+    const messages=channel.sent.map(content=>({content})); let acked=0;
+    const consumer=createEventArchiveConsumer({channel:{async get(){return messages.shift() ?? false;},ack(){acked++;}},store});
+    assert.deepEqual(await consumer.step(),{state:"archived",duplicate:false});
+    assert.deepEqual(await consumer.step(),{state:"archived",duplicate:true});
+    assert.equal(acked,2); assert.equal(docs.size,1);
+  } finally {service.stop(); await flush();}
+});

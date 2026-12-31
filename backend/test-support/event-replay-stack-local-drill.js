@@ -65,10 +65,12 @@ try {
   // A poison delivery must halt and return unacknowledged; clean up ONLY this
   // test's dedicated queue after checking it was requeued.
   liveChannel=await connection.createConfirmChannel(); liveChannel.on("error",()=>{});
-  livePublisher=createConfirmedEventPublisher({channel:liveChannel,queue:"search_events_v2"});
   const poison=Buffer.from('{"term":"synthetic-private-marker"}');
-  ensure(await livePublisher.publish(poison)===true,"poison confirm failed");
-  livePublisher.dispose(); await liveChannel.close(); liveChannel=null; livePublisher=null;
+  // Deliberately bypass the application's schema-validating publisher to model
+  // a malformed external delivery; this channel is test-only and dedicated.
+  await new Promise((resolve,reject)=>liveChannel.sendToQueue("search_events_v2",poison,
+    {persistent:true},error=>error ? reject(error) : resolve()));
+  await liveChannel.close(); liveChannel=null;
   consumerService=createEventConsumerService({connect:()=>amqp.connect(rabbitUrl,{timeout:3000}),store,
     workerOptions:{idleMs:100,activeMs:5,stalledMs:10000}});
   await consumerService.start();

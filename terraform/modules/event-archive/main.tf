@@ -72,6 +72,41 @@ resource "aws_s3_bucket_lifecycle_configuration" "events" {
 # The TLS-only bucket policy is deliberately separate from application IAM and
 # KMS policies; those must be designed and tested for the actual identities.
 data "aws_iam_policy_document" "events" {
+  # Writers must send both headers explicitly (including on multipart upload
+  # initiation and copy). This fails closed rather than relying only on the
+  # bucket default, which a writer can otherwise override.
+  statement {
+    sid    = "DenyUnexpectedEncryptionAlgorithm"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.events.arn}/*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+  }
+
+  statement {
+    sid    = "DenyUnexpectedKmsKey"
+    effect = "Deny"
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.events.arn}/*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = [var.kms_key_arn]
+    }
+  }
+
   statement {
     sid    = "DenyInsecureTransport"
     effect = "Deny"

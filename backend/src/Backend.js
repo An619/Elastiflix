@@ -14,12 +14,13 @@ import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
 import { createEventBrokerSupervisor } from "./eventBrokerSupervisor.js";
+import { localCorsEnabled } from "./localCors.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
 
 const app = express();
-if (process.env.LOCAL) {
+if (localCorsEnabled(process.env.LOCAL)) {
   const publicHost = process.env.PUBLIC_HOST || "localhost";
   app.use(
     cors({

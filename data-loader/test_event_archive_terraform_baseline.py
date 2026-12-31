@@ -15,6 +15,9 @@ class EventArchiveCandidateTests(unittest.TestCase):
                      'block_public_policy     = true', 'restrict_public_buckets = true',
                      'object_ownership = "BucketOwnerEnforced"', 'status = "Enabled"',
                      'sse_algorithm     = "aws:kms"', 'variable = "aws:SecureTransport"',
+                     'sid    = "DenyUnexpectedEncryptionAlgorithm"', 'sid    = "DenyUnexpectedKmsKey"',
+                     'variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"',
+                     'values   = [var.kms_key_arn]',
                      'prefix = "search-events/v1/"', 'noncurrent_version_expiration'):
             self.assertIn(text, main)
         self.assertNotIn('prefix = "search-event-replay/v1/"', main)

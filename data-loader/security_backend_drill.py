@@ -50,7 +50,7 @@ def prepare_context(work):
 
 def backend_request(port, path, payload=None):
     if not isinstance(port, int) or not 1 <= port <= 65535 or path not in (
-        "/healthz", "/api/search", "/api/autocomplete", "/api/semantic/search", "/api/hybrid/search", "/api/rerank/search"):
+        "/healthz", "/readyz", "/api/search", "/api/autocomplete", "/api/semantic/search", "/api/hybrid/search", "/api/rerank/search"):
         raise RuntimeError("Invalid disposable backend endpoint.")
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data,
@@ -61,7 +61,7 @@ def backend_request(port, path, payload=None):
             raw = response.read(4 * 1024 * 1024 + 1)
             if len(raw) > 4 * 1024 * 1024:
                 raise RuntimeError("Disposable backend response exceeded test limit.")
-            if path == "/healthz":
+            if path in ("/healthz", "/readyz"):
                 return response.status, None
             return response.status, json.loads(raw)
     except urllib.error.HTTPError as error:
@@ -70,6 +70,8 @@ def backend_request(port, path, payload=None):
         error.close()
         if len(raw) > 4096:
             raise RuntimeError("Disposable backend error response exceeded test limit.")
+        if path in ("/healthz", "/readyz"):
+            return status, None
         try:
             return status, json.loads(raw)
         except (ValueError, UnicodeDecodeError):
@@ -188,6 +190,8 @@ def run(drill, temp, cert, network, suffix, label, valid_key, revoked_key):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Disposable backend did not report the expected synthetic broker connection failure.")
                 time.sleep(0.5)
+            readiness_status, _ = backend_request(port, "/readyz")
+            drill.expect_status(readiness_status, 200 if key == "backend-good" else 503, "Authenticated backend readiness")
             status, response = backend_request(port, "/api/search", SEARCH_BODY)
             if key == "backend-good":
                 drill.expect_status(status, 200, "Anonymous synthetic backend search")
@@ -213,11 +217,11 @@ def run(drill, temp, cert, network, suffix, label, valid_key, revoked_key):
                 large_status, large_response = backend_request(port, "/api/search", {"state": {"searchTerm": "x" * 33000}})
                 if large_status != 413 or large_response != {"error": "request_too_large"}:
                     raise RuntimeError("Oversized synthetic backend request was not rejected safely.")
-                print("PASS: real backend served anonymous search and autocomplete despite a refused broker, validated input, and exercised all four base-query routes over TLS.", flush=True)
+                print("PASS: real backend readiness, anonymous search and autocomplete worked despite a refused broker; input bounds and all four base-query routes passed over TLS.", flush=True)
             else:
                 if status != 500 or response != {"error": "search_failed"}:
                     raise RuntimeError("Backend did not fail closed with the expected synthetic " + ("credential" if key.endswith("key") else "CA") + " error.")
-                print("PASS: real backend rejected the synthetic " + ("revoked key" if key.endswith("key") else "wrong CA") + " without exposing error details.", flush=True)
+                print("PASS: real backend rejected the synthetic " + ("revoked key" if key.endswith("key") else "wrong CA") + " and readiness without exposing error details.", flush=True)
             if not observed_broker_failure(container, api_key):
                 raise RuntimeError("Disposable backend lost the expected broker-failure evidence.")
             remove(container, key)

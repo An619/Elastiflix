@@ -480,6 +480,7 @@ class SecurityDrillTests(unittest.TestCase):
                     archive.writestr("untrusted/untrusted.crt", b"wrong-synthetic-ca")
             return ""
         def request(port, path, payload=None):
+            if path == "/readyz": return (200 if state["case"] == "backend-good" else 503), None
             if state["case"] != "backend-good": return 500, {"error": "search_failed"}
             if path == "/api/autocomplete": return 200, {"autocompletedResults": [{"title": {"raw": "Synthetic One"}}]}
             length = len(payload.get("state", {}).get("searchTerm", ""))

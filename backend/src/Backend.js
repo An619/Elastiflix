@@ -15,6 +15,8 @@ import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArch
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
 import { createEventBrokerSupervisor } from "./eventBrokerSupervisor.js";
 import { localCorsEnabled } from "./localCors.js";
+import { elasticsearchConnectorOptions } from "./elasticsearchConnectorOptions.js";
+import { createSearchReadiness } from "./searchReadiness.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -212,6 +214,7 @@ const metrics = {
 const KNOWN_ROUTES = new Set([
   "/",
   "/healthz",
+  "/readyz",
   "/api/search",
   "/api/rerank/search",
   "/api/semantic/search",
@@ -455,9 +458,19 @@ app.post("/api/autocomplete", validateSearchRequest(true), admitSearch(async (re
   }
 }));
 
-// --- HEALTH CHECK FOR KUBERNETES ---
+// Liveness remains independent of Elasticsearch, Redis, RabbitMQ and S3.
 app.get("/healthz", (req, res) => {
   res.status(200).send("OK");
+});
+
+// Opt-in TLS mode only. Legacy HTTP never gets a positive dependency-aware
+// readiness result. A failed event/cache dependency must not block search.
+const readiness = process.env.ES_SECURITY_MODE === "tls"
+  ? createSearchReadiness({client: elasticsearchConnectorOptions({timeoutMs: 2000}).apiClient}) : null;
+app.get("/readyz", async (req, res) => {
+  let ready = false;
+  try {ready = readiness ? await readiness.check() : false;} catch { /* sanitized unavailable */ }
+  res.status(ready ? 200 : 503).send(ready ? "READY" : "NOT READY");
 });
 
 app.get("/", (req, res) => {

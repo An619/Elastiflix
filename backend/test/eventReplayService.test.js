@@ -92,3 +92,36 @@ test("ambiguous marker write replays the confirmed event and the consumer dedupl
     assert.equal(acked,2); assert.equal(docs.size,1);
   } finally {service.stop(); await flush();}
 });
+
+test("drain keeps the broker available until an in-flight confirmed publish is marked", async () => {
+  const workerClock=clock(), brokerClock=clock(), channel=new ConfirmChannel();
+  let confirm, closed=false, marker=null;
+  channel.sendToQueue=(queue,bytes,options,callback)=>{confirm=callback; return true;};
+  const conn=Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){closed=true;this.emit("close");channel.emit("close");}});
+  const source={async *[Symbol.asyncIterator](){yield record;}};
+  const markers={async read(){return null;},async create({sha256}){marker={sha256};return {created:true};}};
+  const service=createEventReplayService({source,markers,connect:async()=>conn,workerOptions:workerClock,supervisorOptions:brokerClock});
+  service.start(); await brokerClock.run(); await workerClock.run();
+  assert.equal(typeof confirm,"function");
+  const draining=service.drain();
+  assert.equal(service.drain(),draining);
+  assert.equal(service.status().draining,true); assert.equal(closed,false);
+  assert.throws(()=>service.start());
+  confirm(null); await draining; await flush();
+  assert.ok(marker); assert.equal(closed,true); assert.equal(service.status().draining,false);
+  assert.equal(workerClock.count(),0);
+});
+
+test("immediate stop can force broker closure while a drain waits on hung I/O", async () => {
+  const workerClock=clock(), brokerClock=clock(), channel=new ConfirmChannel();
+  let release,closed=false;
+  const conn=Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){closed=true;this.emit("close");channel.emit("close");}});
+  const source={async *[Symbol.asyncIterator](){await new Promise(r=>{release=r;});yield record;}};
+  const markers={async read(){return null;},async create(){throw Error("unexpected");}};
+  const service=createEventReplayService({source,markers,connect:async()=>conn,workerOptions:workerClock,supervisorOptions:brokerClock});
+  service.start(); await brokerClock.run(); await workerClock.run();
+  const draining=service.drain(); assert.equal(closed,false);
+  service.stop(); assert.equal(closed,true);
+  release(); await draining;
+  assert.equal(service.status().draining,false); assert.equal(channel.sent.length,0);
+});

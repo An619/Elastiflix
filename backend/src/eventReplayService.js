@@ -13,7 +13,10 @@ import { createEventReplayWorker } from "./eventReplayWorker.js";
  * retention and generation lifecycle. No singleton or distributed lease is
  * supplied. Multiple workers and ambiguous confirms can produce duplicates.
  * S3/listing/marker costs and actual AWS semantics require separate review.
- * stop() stops new scheduling, not necessarily in-flight I/O or a safe drain.
+ * stop() closes immediately and can interrupt in-flight work. drain() stops
+ * scheduling and waits for the current step before closing the broker; it can
+ * wait indefinitely on hung I/O and does not prove durable consumer completion.
+ * A caller must set its own shutdown deadline and handle possible duplicates.
  */
 export function createEventReplayService({source, markers, connect, workerOptions = {}, supervisorOptions = {}}) {
   if (!source || typeof source[Symbol.asyncIterator] !== "function" || !markers ||
@@ -36,15 +39,22 @@ export function createEventReplayService({source, markers, connect, workerOption
     createReconciler: () => createEventArchiveReconciler({source, markers,
       publish: body => publisher ? publisher.publish(body) : Promise.resolve(false)}),
   });
-  let started = false, stopped = false;
+  let started = false, stopped = false, draining = false, drainPromise = null;
   function start() {
     if (stopped) throw new Error("replay service cannot restart");
     if (!started) {started = true; supervisor.start(); worker.start();}
   }
   function stop() {
-    if (!stopped) {stopped = true; worker.stop(); supervisor.stop();}
+    stopped = true; worker.stop(); supervisor.stop();
     return status();
   }
-  function status() {return {started, stopped, worker: worker.status(), broker: supervisor.status(), publisher: publisher?.status() ?? null};}
-  return {start, stop, status};
+  function drain() {
+    if (!drainPromise) {
+      draining = true; stopped = true; worker.stop();
+      drainPromise = worker.whenIdle().then(() => {supervisor.stop(); draining = false; return status();});
+    }
+    return drainPromise;
+  }
+  function status() {return {started, stopped, draining, worker: worker.status(), broker: supervisor.status(), publisher: publisher?.status() ?? null};}
+  return {start, stop, drain, status};
 }

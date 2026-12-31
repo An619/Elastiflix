@@ -5,6 +5,11 @@ data-loader/movies/tmp/
 elk/data/movies.ndjson
 # Terraform
 terraform/.terraform/
+# Standalone local module validation downloads providers into nested directories.
+terraform/**/.terraform/
+# Reusable child-module lock files are local validation artifacts; the calling
+# root configuration owns and reviews its own provider lock file.
+terraform/modules/**/.terraform.lock.hcl
 
 # Operator-specific values (budget amounts, notification addresses, backend
 # bucket names). Examples are committed; real values are not.

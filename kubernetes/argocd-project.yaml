@@ -81,16 +81,28 @@ data:
       end
     end
     return health
-  # A SealedSecret is a template plus ciphertext. If the ciphertext was sealed
-  # against another cluster's private key, no controller can decrypt it and
-  # Argo reports the owning Application Degraded forever - while every workload
-  # it serves is healthy. That is a property of the sealing key, not a fault in
-  # the cluster, so health is reported from whether the object exists.
+  # Presence alone is not decryption. A failed or stale reconcile must never
+  # appear healthy. Require explicit Synced=True for the current generation;
+  # older controllers without generation evidence remain Progressing until
+  # their compatibility and an alternative proof are reviewed in staging.
   resource.customizations.health.bitnami.com_SealedSecret: |
-    hs = {}
-    hs.status = "Healthy"
-    hs.message = "SealedSecret present; decryption is cluster-local"
-    return hs
+    local health = { status = "Progressing", message = "Waiting for current secret reconciliation" }
+    if obj.status == nil or obj.status.conditions == nil then return health end
+    local generation = obj.metadata and obj.metadata.generation
+    local current = false
+    for _, condition in ipairs(obj.status.conditions) do
+      if condition.type == "Synced" then
+        if condition.status == "False" then
+          return { status = "Degraded", message = "Secret reconciliation failed" }
+        end
+        local observed = condition.observedGeneration or obj.status.observedGeneration
+        if condition.status == "True" and generation ~= nil and observed == generation then
+          current = true
+        end
+      end
+    end
+    if current then return { status = "Healthy", message = "Current secret generation reconciled" } end
+    return health
   resource.customizations.actions.argoproj.io_Rollout: |
     mergePatch: false
     actions:

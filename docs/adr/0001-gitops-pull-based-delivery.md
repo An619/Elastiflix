@@ -15,7 +15,7 @@ The pipeline must land changes in Kubernetes without giving CI permanent cluster
 
 **Pull-based GitOps with Argo CD** (option 2). Specifically:
 
-- `docker-push` only builds/pushes images and bumps `image:` tags in `kubernetes/application/` (committing back with `[skip ci]`).
+- `docker-push` builds, signs and reports image digests; promotion requires a separately reviewed Git change. It does not commit image changes back to the repository.
 - Five Applications (`namespaces` first, then application, infra, elastic-stack, monitoring) run inside the `elastiflix` AppProject defined in `kubernetes/argocd-project.yaml`, which limits source repositories, destinations and cluster-scoped kinds.
 - Each Application tracks the branch `main` (not `HEAD`), with `automated.prune`, `automated.selfHeal`, `PrunePropagationPolicy=foreground`, `PruneLast=true`, and an ownership finalizer.
 - `namespaces` has `prune: false`: pruning a Namespace deletes every workload in it.

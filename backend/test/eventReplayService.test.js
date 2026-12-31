@@ -125,3 +125,16 @@ test("immediate stop can force broker closure while a drain waits on hung I/O", 
   release(); await draining;
   assert.equal(service.status().draining,false); assert.equal(channel.sent.length,0);
 });
+
+test("drain reports a sanitized marker failure instead of suggesting success", async () => {
+  const workerClock=clock(), brokerClock=clock(), channel=new ConfirmChannel(); let confirm;
+  channel.sendToQueue=(queue,bytes,options,callback)=>{confirm=callback;return true;};
+  const conn=Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){this.emit("close");channel.emit("close");}});
+  const source={async *[Symbol.asyncIterator](){yield record;}};
+  const markers={async read(){return null;},async create(){throw Error("private marker details");}};
+  const service=createEventReplayService({source,markers,connect:async()=>conn,workerOptions:workerClock,supervisorOptions:brokerClock});
+  service.start(); await brokerClock.run(); await workerClock.run();
+  const draining=service.drain(); confirm(null); const result=await draining;
+  assert.deepEqual(result.worker.lastStoppedStep,{state:"retry",phase:"marker_write"});
+  assert.doesNotMatch(JSON.stringify(result),/private marker details/);
+});

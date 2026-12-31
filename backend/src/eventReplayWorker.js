@@ -18,7 +18,7 @@ export function createEventReplayWorker({createReconciler, scanIntervalMs = 9000
       typeof setTimer !== "function" || typeof clearTimer !== "function" || typeof now !== "function") throw new Error("invalid replay worker configuration");
   let running = false, stopped = false, timer = null, inFlight = false, startedAt = null;
   let reconciler = null, scansCompleted = 0, failures = 0, consecutiveFailures = 0, lastFailure = null;
-  let idle = Promise.resolve(), resolveIdle = null;
+  let idle = Promise.resolve(), resolveIdle = null, lastStoppedStep = null;
   function schedule(delay) {
     if (!running || stopped || inFlight || timer !== null) return;
     timer = setTimer(() => {timer = null; void attempt();}, delay);
@@ -38,7 +38,14 @@ export function createEventReplayWorker({createReconciler, scanIntervalMs = 9000
     } catch {
       reconciler = null; result = {state: "retry", phase: "worker"};
     } finally {inFlight = false; startedAt = null; resolveIdle(); resolveIdle = null;}
-    if (stopped || !running) return;
+    if (stopped || !running) {
+      // Preserve a sanitized outcome for an operator draining an in-flight step.
+      const states = ["complete", "limit", "stopped", "retry", "source_failed", "busy"];
+      const phases = ["source", "invalid", "marker_read", "marker_conflict", "publish", "marker_write", "worker"];
+      lastStoppedStep = {state: states.includes(result?.state) ? result.state : "unknown",
+        phase: phases.includes(result?.phase) ? result.phase : null};
+      return;
+    }
     if (result?.state === "complete") {
       scansCompleted++; consecutiveFailures = 0; lastFailure = null; reconciler = null; schedule(scanIntervalMs);
     } else if (result?.state === "limit") {
@@ -63,7 +70,7 @@ export function createEventReplayWorker({createReconciler, scanIntervalMs = 9000
   function status() {
     const elapsed = inFlight ? now() - startedAt : 0;
     return {running, stopped, inFlight, stalled: inFlight && (!Number.isFinite(elapsed) || elapsed >= stalledMs),
-      scansCompleted, failures, consecutiveFailures, lastFailure};
+      scansCompleted, failures, consecutiveFailures, lastFailure, lastStoppedStep};
   }
   // Observe completion of the current step only; this does not cancel hung I/O.
   function whenIdle() {return idle;}

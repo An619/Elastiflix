@@ -14,6 +14,7 @@ import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
 import { createEventBrokerSupervisor } from "./eventBrokerSupervisor.js";
+import { eventArchiveBrokerTLS } from "./eventArchiveBrokerTLS.js";
 import { localCorsEnabled } from "./localCors.js";
 import { elasticsearchConnectorOptions } from "./elasticsearchConnectorOptions.js";
 import { createSearchReadiness } from "./searchReadiness.js";
@@ -178,13 +179,27 @@ async function initializeEventDelivery() {
     const store = createS3EventArchiveStore({client, PutObjectCommand, HeadObjectCommand, bucket, kmsKeyId, expectedBucketOwner});
     archiveRuntime = createEventArchiveRuntime({store});
     archiveRuntime.start();
-    const url = rabbitmqUrl();
-    if (!url) {
+    let broker;
+    try {
+      if (process.env.EVENT_ARCHIVE_BROKER_TLS === "true") {
+        broker = eventArchiveBrokerTLS();
+      } else if (process.env.EVENT_ARCHIVE_BROKER_TLS === undefined) {
+        // Compatibility only; the legacy URL path is not approved for staging.
+        const url = rabbitmqUrl();
+        if (url) broker = {url};
+      } else {
+        throw new Error("invalid broker TLS setting");
+      }
+    } catch {
+      log.error({event: "event_archive_broker_config_invalid", error: "configuration_invalid"});
+      return;
+    }
+    if (!broker) {
       log.error({event: "event_archive_broker_unconfigured", error: "configuration_invalid"});
       return;
     }
     archiveSupervisor = createEventBrokerSupervisor({
-      connect: () => amqp.connect(url),
+      connect: () => broker.options ? amqp.connect(broker.url, broker.options) : amqp.connect(broker.url),
       attach: channel => archiveRuntime.attach(channel),
       detach: channel => archiveRuntime.detach(channel),
     });

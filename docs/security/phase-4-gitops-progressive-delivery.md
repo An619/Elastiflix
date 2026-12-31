@@ -30,11 +30,7 @@ follows whatever the remote default branch becomes). Pinning to a commit would b
 stricter but would make GitOps unable to deliver the commit that changes it —
 documented rather than pretended.
 
-**Ownership finalizers** are set so deleting an Application deletes its
-resources; without them, orphans survive and prune stops being trustworthy.
-**`PrunePropagationPolicy=foreground` and `PruneLast=true`** make deletion
-ordered instead of abrupt. Self-heal remains enabled: the correct response to
-drift is to change Git, not the cluster.
+**Update on this feature branch:** Namespace, infrastructure and Elastic Applications disable auto-prune and omit cascading-deletion finalizers to reduce accidental stateful-resource deletion. This intentionally permits orphans, which require reviewed cleanup. Other Applications retain their existing finalizers and pruning. Actual live configuration and ownership are unverified; `PruneLast` and propagation options do not make deletion safe. Self-heal remains enabled, so review the exact target and diff before syncing.
 
 ## Progressive delivery
 

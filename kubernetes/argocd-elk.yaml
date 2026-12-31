@@ -3,10 +3,9 @@ kind: Application
 metadata:
   name: elastic-stack
   namespace: argocd
-  finalizers:
-    # Deleting this Application must delete the resources it owns, otherwise the
-    # next sync leaves orphans behind and prune silently stops working.
-    - resources-finalizer.argocd.argoproj.io
+  # No cascading-deletion finalizer: deleting the Application must not itself
+  # request deletion of stateful resources. This does not protect data from
+  # other deletion mechanisms; cleanup always needs an approved plan.
 spec:
   # Scoped to the project defined in kubernetes/argocd-project.yaml; `default`
   # would allow any repository and any cluster destination.
@@ -22,7 +21,9 @@ spec:
     namespace: elastic-stack
   syncPolicy:
     automated:
-      prune: true
+      # Prevent unattended deletion when a stateful manifest disappears.
+      # Orphans require reviewed, data-safe cleanup.
+      prune: false
       selfHeal: true
     # Retry with backoff. On a fresh cluster the first sync can lose a race with a
     # CRD or a webhook that the chart before it is still installing; Argo CD's

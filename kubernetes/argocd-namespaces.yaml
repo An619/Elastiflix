@@ -8,8 +8,8 @@ kind: Application
 metadata:
   name: namespaces
   namespace: argocd
-  finalizers:
-    - resources-finalizer.argocd.argoproj.io
+  # No cascading-deletion finalizer: deleting this Application must not
+  # request deletion of the namespaces and their contents.
 spec:
   project: elastiflix
   source:

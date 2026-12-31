@@ -30,6 +30,9 @@ kubeseal.exe
 my-public-key.pem
 credentials-velero
 
+# Local Lambda package built for cost-inventory review
+/cost-inventory.zip
+
 # Build output
 frontend/build/
 build/

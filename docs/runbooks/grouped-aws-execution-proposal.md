@@ -31,3 +31,7 @@ If account identity, costs, resource ownership, security, backups or scope canno
 ### One-NAT configuration status
 
 An opt-in `single_nat_gateway` Terraform variable now permits the selected one-NAT topology, while its null default preserves the prior environment-dependent behavior. The example production variables explicitly select one NAT; this is a candidate only, not an apply. The owner reported that `terraform init -backend=false -input=false` and `terraform validate` succeeded locally at commit `ebf0a8a` using the existing provider lock (AWS provider 5.100.0). Terraform and module versions were not reported; `terraform fmt`, backend initialization and a real plan have not been run. Validation does not establish safe migration or AWS compatibility. Applying the example to an existing VPC could change routes or delete NAT gateways; preserve resources and review the exact plan first.
+
+### Optional Lambda cost review
+
+An unwired, disabled-by-default [cost-inventory Lambda candidate](../../terraform/modules/cost-inventory/README.md) can report selected Ohio resource counts to a reviewed SNS topic. It cannot stop or delete resources and does not decide whether resources are safe to remove. It does not measure the bill or enforce the $50 target. Lambda, logs, SNS, EventBridge and its CloudWatch alarm can add charges; include them in the exact staging estimate and verify notification delivery before enabling. Terraform/provider validation and live AWS behavior remain unverified.

@@ -58,3 +58,29 @@ export function createEventReplayService({source, markers, connect, workerOption
   function status() {return {started, stopped, draining, worker: worker.status(), broker: supervisor.status(), publisher: publisher?.status() ?? null};}
   return {start, stop, drain, status};
 }
+
+/** Bound the caller's wait, not the underlying I/O. A settled result means only
+ * that drain() settled; inspect service status, including lastStoppedStep and
+ * broker closing, and do not interpret it as a durable delivery guarantee.
+ * On timeout/error request immediate stop; operations may still finish later.
+ */
+export async function drainEventReplayService({service, timeoutMs = 5000, setTimer = setTimeout, clearTimer = clearTimeout}) {
+  if (!service || typeof service.drain !== "function" || typeof service.stop !== "function" ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000 ||
+      typeof setTimer !== "function" || typeof clearTimer !== "function") {
+    throw new Error("invalid replay drain configuration");
+  }
+  let timer;
+  try {
+    const timeout = new Promise(resolve => {timer = setTimer(() => resolve("timed_out"), timeoutMs);});
+    const work = Promise.resolve().then(() => service.drain()).then(() => "settled", () => "unavailable");
+    const state = await Promise.race([work, timeout]);
+    if (state !== "settled") {try {service.stop();} catch { /* forced stop also failed */ }}
+    return {state};
+  } catch {
+    try {service.stop();} catch { /* forced stop also failed */ }
+    return {state: "unavailable"};
+  } finally {
+    if (timer !== undefined) {try {clearTimer(timer);} catch { /* no payloads in status */ }}
+  }
+}

@@ -1,6 +1,6 @@
 # Grouped AWS execution proposal — draft, not ready for approval
 
-This is a sequencing and cost-review proposal, not an authorization, a Terraform plan, a price quote, or proof of readiness. Do not provision or change AWS resources under this document. The scope is the owner's Ohio (`us-east-2`) account, with separate staging and production environments and a $50/month account-wide target. Other regions and all current account charges remain unverified. Preserve both existing Ohio Elastiflix secrets, Terraform state and every existing bucket, snapshot, volume, key and dataset. Do not read or disclose secret values for this review.
+This is a sequencing and cost-review proposal, not an authorization, a Terraform plan, a price quote, or proof of readiness. Do not provision or change AWS resources under this document. The scope is the owner's Ohio (`us-east-2`) account, with separate staging and production environments and an owner-approved $50/month account-wide budget target. The owner confirmed the budget; specific resource changes and spending still require the previously promised plan review and approval. Other regions and all current account charges remain unverified. Preserve both existing Ohio Elastiflix secrets, Terraform state and every existing bucket, snapshot, volume, key and dataset. Do not read or disclose secret values for this review.
 
 ## Proposed sequence
 

@@ -12,11 +12,11 @@ import { createEventArchiveConsumer } from "./eventArchiveConsumer.js";
  * idempotent store. No archive retention or end-to-end delivery is implied.
  */
 export function createEventConsumerWorker({channel, store, idleMs = 1000, activeMs = 10, stalledMs = 30000,
-  setTimer = setTimeout, clearTimer = clearTimeout, now = () => performance.now()}) {
+  setTimer = setTimeout, clearTimer = clearTimeout, now = () => performance.now(), onHalt = () => {}}) {
   if (!Number.isSafeInteger(idleMs) || idleMs < 10 || idleMs > 60000 ||
       !Number.isSafeInteger(activeMs) || activeMs < 1 || activeMs > 60000 ||
       !Number.isSafeInteger(stalledMs) || stalledMs < 1 || stalledMs > 3600000 ||
-      typeof setTimer !== "function" || typeof clearTimer !== "function" || typeof now !== "function") {
+      typeof setTimer !== "function" || typeof clearTimer !== "function" || typeof now !== "function" || typeof onHalt !== "function") {
     throw new Error("invalid event consumer worker configuration");
   }
   const consumer = createEventArchiveConsumer({channel, store});
@@ -36,6 +36,7 @@ export function createEventConsumerWorker({channel, store, idleMs = 1000, active
     if (outcome?.state !== "archived" && outcome?.state !== "empty") {
       halted = true;
       lastFailure = ["broker_get", "invalid_delivery", "archive", "ack", "worker"].includes(outcome?.phase) ? outcome.phase : "worker";
+      try { onHalt(lastFailure); } catch { /* observer failure must not restart polling */ }
     }
     if (!stopped && !halted) schedule(outcome.state === "empty" ? idleMs : activeMs);
   }

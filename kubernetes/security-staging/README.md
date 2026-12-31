@@ -18,7 +18,7 @@ python scripts/generate-security-staging.py --check
 python -m unittest discover -s data-loader -p 'test_security_staging_candidate.py' -v
 ```
 
-The owner may separately run an **offline** `kubectl kustomize kubernetes/security-staging` if available. Rendering and static tests cannot prove Kubernetes API compatibility, networking, identity scope, data recovery or deployment safety. Before requesting AWS approval, reconcile the full workload inventory, reviewed image digests and SBOM/signatures, namespace/RBAC/Secrets/certificate bootstrap, expected DNS SANs, ingress and access, storage encryption/recovery, privacy, security tests, costs, exact targets and non-destructive cleanup. Never `kubectl apply` based on this candidate alone.
+The owner reported that offline `kubectl kustomize kubernetes/security-staging` rendered successfully at commit `822a176`; the kubectl/Kustomize version was not reported. Rendering and static tests cannot prove Kubernetes API compatibility, networking, identity scope, data recovery or deployment safety. Before requesting AWS approval, reconcile the full workload inventory, reviewed image digests and SBOM/signatures, namespace/RBAC/Secrets/certificate bootstrap, expected DNS SANs, ingress and access, storage encryption/recovery, privacy, security tests, costs, exact targets and non-destructive cleanup. Never `kubectl apply` based on this candidate alone.
 
 ### Referenced Secret contracts (names and keys only)
 

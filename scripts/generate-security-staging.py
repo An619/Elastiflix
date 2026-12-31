@@ -41,6 +41,35 @@ def policy(name, selector, policy_type, rule):
                      policy_type.lower(): [rule]}}
 
 
+def dormant_worker(name, command, env, secret_sources):
+    """Zero replicas and disabled process until full staging review."""
+    labels = {"app": name}
+    service_account = "secure-staging-" + name
+    sources = []
+    for secret_name, keys in secret_sources:
+        sources.append({"secret": {"name": secret_name, "items": [
+            {"key": key, "path": path} for key, path in keys]}})
+    pod = {"serviceAccountName": service_account, "automountServiceAccountToken": False,
+           "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
+                               "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+           "terminationGracePeriodSeconds": 20,
+           "containers": [{"name": name, "image": "invalid.invalid/elastiflix/backend:review-required",
+              "command": ["node", command], "env": [{"name": k, "value": v} for k, v in env],
+              "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                  "capabilities": {"drop": ["ALL"]}},
+              "resources": {"requests": {"cpu": "50m", "memory": "128Mi"},
+                            "limits": {"cpu": "500m", "memory": "512Mi"}},
+              "volumeMounts": [{"name": "credentials", "mountPath": "/run/secrets/elastiflix", "readOnly": True}]}],
+           "volumes": [{"name": "credentials", "projected": {"defaultMode": 288, "sources": sources}}]}
+    return [
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": service_account, "namespace": NAMESPACE},
+         "automountServiceAccountToken": False},
+        {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NAMESPACE},
+         "spec": {"replicas": 0, "selector": {"matchLabels": labels},
+                  "template": {"metadata": {"labels": labels}, "spec": pod}}},
+    ]
+
+
 def render():
     workloads = renamed(read_docs(LAB / "workloads.yaml"))
     configmaps = renamed(read_docs(LAB / "configmaps.yaml"))
@@ -75,7 +104,36 @@ def render():
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "frontend", "namespace": NAMESPACE},
          "spec": {"type": "ClusterIP", "selector": {"app": "frontend"}, "ports": [{"name": "http", "port": 80, "targetPort": "http"}]}},
     ])
+    # Worker manifests are nonfunctional, disabled scaffolding. No Secrets,
+    # broker, IAM role, S3 route, queue or real configuration is created here.
+    workloads.extend(dormant_worker("event-consumer", "src/eventConsumerMain.js", [
+        ("EVENT_CONSUMER_ENABLED", "false"), ("EVENT_CONSUMER_ES_HOST", "https://elasticsearch:9200"),
+        ("EVENT_CONSUMER_ES_INDEX", "elastiflix-search-events-v1-review-required"),
+        ("EVENT_CONSUMER_RABBITMQ_HOST", "amqps://invalid.invalid:5671"),
+        ("EVENT_CONSUMER_RABBITMQ_USER", "review-required"),
+    ], [("secure-staging-event-consumer", [("es-api-key", "event-consumer-es-api-key"),
+                                              ("rabbitmq-password", "event-consumer-rabbitmq-password")]),
+        ("secure-staging-es-ca", [("ca.crt", "elasticsearch-http-ca.crt")]),
+        ("secure-staging-rabbitmq-ca", [("ca.crt", "rabbitmq-ca.crt")])]))
+    workloads.extend(dormant_worker("event-replay", "src/eventReplayMain.js", [
+        ("EVENT_REPLAY_ENABLED", "false"), ("EVENT_REPLAY_REGION", "us-east-2"),
+        ("EVENT_REPLAY_ARCHIVE_BUCKET", "review-required-archive"),
+        ("EVENT_REPLAY_MARKER_BUCKET", "review-required-markers"),
+        ("EVENT_REPLAY_EXPECTED_BUCKET_OWNER", "review-required"),
+        ("EVENT_REPLAY_KMS_KEY_ARN", "review-required"), ("EVENT_REPLAY_GENERATION", "review-required"),
+        ("EVENT_REPLAY_RABBITMQ_HOST", "amqps://invalid.invalid:5671"),
+        ("EVENT_REPLAY_RABBITMQ_USER", "review-required"),
+    ], [("secure-staging-event-replay", [("rabbitmq-password", "event-replay-rabbitmq-password")]),
+        ("secure-staging-rabbitmq-ca", [("ca.crt", "rabbitmq-ca.crt")])]))
+    # The consumer may access ES only; the missing AMQPS/S3/STS rules stay
+    # default-denied until exact endpoints and network controls are reviewed.
     policies.extend([
+        policy("secure-staging-consumer-to-es", "event-consumer", "Egress", {
+            "to": [{"podSelector": {"matchLabels": {"app": "elasticsearch"}}}],
+            "ports": [{"protocol": "TCP", "port": 9200}]}),
+        policy("secure-staging-es-from-consumer", "elasticsearch", "Ingress", {
+            "from": [{"podSelector": {"matchLabels": {"app": "event-consumer"}}}],
+            "ports": [{"protocol": "TCP", "port": 9200}]}),
         policy("secure-staging-backend-from-frontend", "backend", "Ingress", {
             "from": [{"podSelector": {"matchLabels": {"app": "frontend"}}}],
             "ports": [{"protocol": "TCP", "port": 17700}]}),

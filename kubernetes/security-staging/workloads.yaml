@@ -554,3 +554,180 @@ spec:
   - name: http
     port: 80
     targetPort: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: secure-staging-event-consumer
+  namespace: elastiflix-secure-staging
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: event-consumer
+  namespace: elastiflix-secure-staging
+spec:
+  replicas: 0
+  selector:
+    matchLabels: &id001
+      app: event-consumer
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      serviceAccountName: secure-staging-event-consumer
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 20
+      containers:
+      - name: event-consumer
+        image: invalid.invalid/elastiflix/backend:review-required
+        command:
+        - node
+        - src/eventConsumerMain.js
+        env:
+        - name: EVENT_CONSUMER_ENABLED
+          value: 'false'
+        - name: EVENT_CONSUMER_ES_HOST
+          value: https://elasticsearch:9200
+        - name: EVENT_CONSUMER_ES_INDEX
+          value: elastiflix-search-events-v1-review-required
+        - name: EVENT_CONSUMER_RABBITMQ_HOST
+          value: amqps://invalid.invalid:5671
+        - name: EVENT_CONSUMER_RABBITMQ_USER
+          value: review-required
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: credentials
+          mountPath: /run/secrets/elastiflix
+          readOnly: true
+      volumes:
+      - name: credentials
+        projected:
+          defaultMode: 288
+          sources:
+          - secret:
+              name: secure-staging-event-consumer
+              items:
+              - key: es-api-key
+                path: event-consumer-es-api-key
+              - key: rabbitmq-password
+                path: event-consumer-rabbitmq-password
+          - secret:
+              name: secure-staging-es-ca
+              items:
+              - key: ca.crt
+                path: elasticsearch-http-ca.crt
+          - secret:
+              name: secure-staging-rabbitmq-ca
+              items:
+              - key: ca.crt
+                path: rabbitmq-ca.crt
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: secure-staging-event-replay
+  namespace: elastiflix-secure-staging
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: event-replay
+  namespace: elastiflix-secure-staging
+spec:
+  replicas: 0
+  selector:
+    matchLabels: &id001
+      app: event-replay
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      serviceAccountName: secure-staging-event-replay
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 20
+      containers:
+      - name: event-replay
+        image: invalid.invalid/elastiflix/backend:review-required
+        command:
+        - node
+        - src/eventReplayMain.js
+        env:
+        - name: EVENT_REPLAY_ENABLED
+          value: 'false'
+        - name: EVENT_REPLAY_REGION
+          value: us-east-2
+        - name: EVENT_REPLAY_ARCHIVE_BUCKET
+          value: review-required-archive
+        - name: EVENT_REPLAY_MARKER_BUCKET
+          value: review-required-markers
+        - name: EVENT_REPLAY_EXPECTED_BUCKET_OWNER
+          value: review-required
+        - name: EVENT_REPLAY_KMS_KEY_ARN
+          value: review-required
+        - name: EVENT_REPLAY_GENERATION
+          value: review-required
+        - name: EVENT_REPLAY_RABBITMQ_HOST
+          value: amqps://invalid.invalid:5671
+        - name: EVENT_REPLAY_RABBITMQ_USER
+          value: review-required
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: credentials
+          mountPath: /run/secrets/elastiflix
+          readOnly: true
+      volumes:
+      - name: credentials
+        projected:
+          defaultMode: 288
+          sources:
+          - secret:
+              name: secure-staging-event-replay
+              items:
+              - key: rabbitmq-password
+                path: event-replay-rabbitmq-password
+          - secret:
+              name: secure-staging-rabbitmq-ca
+              items:
+              - key: ca.crt
+                path: rabbitmq-ca.crt

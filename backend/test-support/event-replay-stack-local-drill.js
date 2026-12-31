@@ -3,10 +3,10 @@ import amqp from "amqplib";
 import { Client } from "@elastic/elasticsearch";
 import { createConfirmedEventPublisher } from "../src/confirmedEventPublisher.js";
 import { createEventReplayService } from "../src/eventReplayService.js";
-import { createEventArchiveConsumer } from "../src/eventArchiveConsumer.js";
+import { createEventConsumerWorker } from "../src/eventConsumerWorker.js";
 import { createElasticsearchEventIndexStore } from "../src/elasticsearchEventIndexStore.js";
 
-let connection, admin, liveChannel, livePublisher, service, es;
+let connection, admin, liveChannel, livePublisher, service, consumerWorker, es;
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const ensure = (condition, message) => {if (!condition) throw new Error(message);};
 async function waitFor(predicate, timeoutMs) {
@@ -51,16 +51,20 @@ try {
   service.stop();
   await waitFor(()=>!service.status().broker.closing && !service.status().worker.inFlight,5000);
   const store=createElasticsearchEventIndexStore({client:es,index});
-  const consumer=createEventArchiveConsumer({channel:admin,store});
-  const first=await consumer.step(), second=await consumer.step();
-  ensure(first.state==="archived" && second.state==="archived" && first.duplicate!==second.duplicate,"duplicate handling failed");
+  consumerWorker=createEventConsumerWorker({channel:admin,store,idleMs:100,activeMs:5,stalledMs:10000});
+  consumerWorker.start();
+  await waitFor(()=>consumerWorker.status().archived>=2 || consumerWorker.status().halted,30000);
+  consumerWorker.stop();
+  await waitFor(()=>!consumerWorker.status().inFlight,5000);
+  const result=consumerWorker.status();
+  ensure(!result.halted && result.archived===2 && result.duplicates===1,"scheduled duplicate handling failed");
   ensure((await admin.checkQueue("search_events_v2")).messageCount===0,"synthetic queue was not drained");
-  console.log("PASS: a confirmed live event and an automatic replay reached RabbitMQ; verified-TLS Elasticsearch indexing kept one unique synthetic record.");
+  console.log("PASS: a confirmed live event and an automatic replay reached RabbitMQ; the scheduled consumer indexed one unique synthetic record over verified TLS.");
 } catch {
   console.error("FAIL: disposable event replay stack drill failed; credentials and raw errors suppressed.");
   process.exitCode=1;
 } finally {
-  service?.stop(); livePublisher?.dispose();
+  consumerWorker?.stop(); service?.stop(); livePublisher?.dispose();
   try {await liveChannel?.close();} catch {}
   try {await admin?.close();} catch {}
   try {await connection?.close();} catch {}

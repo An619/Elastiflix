@@ -10,7 +10,7 @@ This is a sequencing and cost-review proposal, not an authorization, a Terraform
 4. **Release decision.** Review staging results and unresolved risks against every phase gate. If changes are needed, repeat relevant tests and review their costs. No automatic promotion or main merge follows a staging pass.
 5. **Production only after a separate exact release and production change review.** Approve the production plan, costs, rollback and preservation procedures, then deploy and run post-deployment checks. Teardown remains conditional on verified backups and an explicit data-safe procedure. Scheduled shutdown intentionally makes the service unavailable between demos.
 
-The selected one-NAT-per-cluster design has a NAT/AZ failure dependency. The existing production Terraform uses a different NAT configuration and requires a reviewed change before apply. Public anonymous search remains the intended product model; Elasticsearch and administrative interfaces must not be public. Event loss before durable archive confirmation remains possible because search must fail open.
+The selected one-NAT-per-cluster design has a NAT/AZ failure dependency. The Terraform default still uses one NAT per AZ in production; an explicit one-NAT override and production example have been prepared but require Terraform validation and a reviewed plan before apply. Changing an existing VPC may remove NAT gateways or alter routes and must not be applied without a migration and rollback review. Public anonymous search remains the intended product model; Elasticsearch and administrative interfaces must not be public. Event loss before durable archive confirmation remains possible because search must fail open.
 
 ## Cost illustration — not a spending limit
 
@@ -27,3 +27,7 @@ Working formula: `verified existing monthly charges + retained incremental month
 - Explicit approval for the exact staging actions, potential spending, exposure and narrowly scoped cleanup. Production and any deletion of existing data require separate approval.
 
 If account identity, costs, resource ownership, security, backups or scope cannot be verified, stop and resolve the discrepancy rather than applying or deleting anything. A passed plan or local test does not establish production readiness.
+
+### One-NAT configuration status
+
+An opt-in `single_nat_gateway` Terraform variable now permits the selected one-NAT topology, while its null default preserves the prior environment-dependent behavior. The example production variables explicitly select one NAT; this is a candidate only, not an apply. The sandbox lacks the Terraform CLI, so `terraform fmt`, `terraform validate` and a real plan have not been run. Static tests cannot establish Terraform validity or safe migration. Applying the example to an existing VPC could change routes or delete NAT gateways; preserve resources and review the exact plan first.

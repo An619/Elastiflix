@@ -21,6 +21,13 @@ variable "environment" {
   }
 }
 
+variable "single_nat_gateway" {
+  description = "Explicit NAT topology override. Null preserves the environment default; true reduces cost but adds a single NAT/AZ failure dependency. Review any existing VPC plan for destructive changes."
+  type        = bool
+  default     = null
+  nullable    = true
+}
+
 variable "cluster_version" {
   description = "EKS Kubernetes minor version. Kept as a variable so upgrades are a reviewed change rather than an implicit module default."
   type        = string

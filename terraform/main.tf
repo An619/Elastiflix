@@ -23,7 +23,9 @@ module "vpc" {
   }
 
   enable_nat_gateway = true
-  single_nat_gateway = var.environment != "production"
+  # Preserve the legacy environment default unless explicitly overridden.
+  # Switching an existing VPC can remove NAT gateways/routes; review the plan.
+  single_nat_gateway = var.single_nat_gateway == null ? var.environment != "production" : var.single_nat_gateway
   enable_vpn_gateway = false
 
   tags = {

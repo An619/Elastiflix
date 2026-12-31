@@ -3,7 +3,9 @@ aws_region   = "us-east-2"
 cluster_name = "elastiflix"
 environment  = "production"
 
-# production uses one NAT gateway per AZ (single_nat_gateway = false).
+# Owner-selected low-cost example: one NAT, with a NAT/AZ failure dependency.
+# NEVER apply to an existing VPC without reviewing route changes and deletion.
+single_nat_gateway = true
 cluster_version = "1.36"
 
 # Prefer leaving this empty and administering through the SSM bastion. An

@@ -46,3 +46,28 @@ test("intentional shutdown close does not report a broker failure",async()=>{
   const f=fixture();await f.service.start();f.service.stop();f.connection.emit("close");f.channel.emit("close");
   await flush();assert.equal(f.service.status().failure,null);assert.equal(f.counts().closed,1);
 });
+
+test("service and create-only event projection deduplicate a redelivery",async()=>{
+  const {createElasticsearchEventIndexStore}=await import("../src/elasticsearchEventIndexStore.js");
+  const docs=new Map(), jobs=new Map(); let next=0,acks=0,closed=0;
+  const index="elastiflix-search-events-v1-test";
+  const client={async create({index,id,document}) {if(docs.has(id))throw {meta:{statusCode:409}};
+    docs.set(id,document);return {_index:index,_id:id,result:"created"};},
+    async get({index,id}){return {_index:index,_id:id,found:true,_source:docs.get(id)};}};
+  const messages=[{content:body},{content:body}];
+  const channel=Object.assign(new EventEmitter(),{async checkQueue(){},async get(){return messages.shift() ?? false;},ack(){acks++;}});
+  const connection=Object.assign(new EventEmitter(),{async createChannel(){return channel;},async close(){closed++;}});
+  const service=createEventConsumerService({connect:async()=>connection,store:createElasticsearchEventIndexStore({client,index}),
+    workerOptions:{setTimer(fn){const id=++next;jobs.set(id,fn);return id;},clearTimer(id){jobs.delete(id);}}});
+  async function run(){assert.equal(jobs.size,1);const [id,fn]=jobs.entries().next().value;jobs.delete(id);fn();await flush();}
+  await service.start();await run();await run();
+  assert.equal(acks,2);assert.equal(docs.size,1);assert.equal(service.status().worker.duplicates,1);
+  service.stop();await flush();assert.equal(closed,1);assert.equal(jobs.size,0);
+});
+
+test("missing queue halts without processing and closes dedicated connection",async()=>{
+  const f=fixture();f.channel.checkQueue=async()=>{throw Error("private error");};
+  await f.service.start();await flush();assert.equal(f.service.status().failure,"startup");
+  assert.equal(f.service.status().worker,null);assert.equal(f.counts().closed,1);assert.equal(f.counts().acks,0);
+  assert.doesNotMatch(JSON.stringify(f.service.status()),/private/);
+});

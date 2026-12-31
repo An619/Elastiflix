@@ -3,10 +3,10 @@ import amqp from "amqplib";
 import { Client } from "@elastic/elasticsearch";
 import { createConfirmedEventPublisher } from "../src/confirmedEventPublisher.js";
 import { createEventReplayService } from "../src/eventReplayService.js";
-import { createEventConsumerWorker } from "../src/eventConsumerWorker.js";
+import { createEventConsumerService } from "../src/eventConsumerService.js";
 import { createElasticsearchEventIndexStore } from "../src/elasticsearchEventIndexStore.js";
 
-let connection, admin, liveChannel, livePublisher, service, consumerWorker, es;
+let connection, admin, liveChannel, livePublisher, service, consumerService, es;
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const ensure = (condition, message) => {if (!condition) throw new Error(message);};
 async function waitFor(predicate, timeoutMs) {
@@ -51,20 +51,41 @@ try {
   service.stop();
   await waitFor(()=>!service.status().broker.closing && !service.status().worker.inFlight,5000);
   const store=createElasticsearchEventIndexStore({client:es,index});
-  consumerWorker=createEventConsumerWorker({channel:admin,store,idleMs:100,activeMs:5,stalledMs:10000});
-  consumerWorker.start();
-  await waitFor(()=>consumerWorker.status().archived>=2 || consumerWorker.status().halted,30000);
-  consumerWorker.stop();
-  await waitFor(()=>!consumerWorker.status().inFlight,5000);
-  const result=consumerWorker.status();
+  // A separate connection is owned and closed by the consumer service.
+  consumerService=createEventConsumerService({connect:()=>amqp.connect(rabbitUrl,{timeout:3000}),store,
+    workerOptions:{idleMs:100,activeMs:5,stalledMs:10000}});
+  await consumerService.start();
+  ensure(!consumerService.status().failure && consumerService.status().worker,"consumer startup failed");
+  await waitFor(()=>consumerService.status().worker.archived>=2 || consumerService.status().worker.halted,30000);
+  consumerService.stop();
+  await waitFor(()=>!consumerService.status().worker.inFlight && !consumerService.status().closing,5000);
+  const result=consumerService.status().worker;
   ensure(!result.halted && result.archived===2 && result.duplicates===1,"scheduled duplicate handling failed");
   ensure((await admin.checkQueue("search_events_v2")).messageCount===0,"synthetic queue was not drained");
-  console.log("PASS: a confirmed live event and an automatic replay reached RabbitMQ; the scheduled consumer indexed one unique synthetic record over verified TLS.");
+  // A poison delivery must halt and return unacknowledged; clean up ONLY this
+  // test's dedicated queue after checking it was requeued.
+  liveChannel=await connection.createConfirmChannel(); liveChannel.on("error",()=>{});
+  livePublisher=createConfirmedEventPublisher({channel:liveChannel,queue:"search_events_v2"});
+  const poison=Buffer.from('{"term":"synthetic-private-marker"}');
+  ensure(await livePublisher.publish(poison)===true,"poison confirm failed");
+  livePublisher.dispose(); await liveChannel.close(); liveChannel=null; livePublisher=null;
+  consumerService=createEventConsumerService({connect:()=>amqp.connect(rabbitUrl,{timeout:3000}),store,
+    workerOptions:{idleMs:100,activeMs:5,stalledMs:10000}});
+  await consumerService.start();
+  ensure(!consumerService.status().failure && consumerService.status().worker,"consumer restart failed");
+  await waitFor(()=>consumerService.status().worker.halted,30000);
+  await waitFor(()=>!consumerService.status().closing,5000);
+  ensure(consumerService.status().failure==="archive","poison did not halt at validation");
+  const returned=await admin.get("search_events_v2",{noAck:false});
+  ensure(returned && returned.content.equals(poison),"poison not returned to dedicated queue");
+  admin.ack(returned);
+  ensure((await admin.checkQueue("search_events_v2")).messageCount===0,"synthetic queue was not drained");
+  console.log("PASS: confirmed live and replayed events reached RabbitMQ; the dedicated consumer indexed one unique synthetic record over verified TLS. Poison delivery halted and was requeued.");
 } catch {
   console.error("FAIL: disposable event replay stack drill failed; credentials and raw errors suppressed.");
   process.exitCode=1;
 } finally {
-  consumerWorker?.stop(); service?.stop(); livePublisher?.dispose();
+  consumerService?.stop(); service?.stop(); livePublisher?.dispose();
   try {await liveChannel?.close();} catch {}
   try {await admin?.close();} catch {}
   try {await connection?.close();} catch {}

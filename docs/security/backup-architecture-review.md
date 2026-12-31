@@ -2,6 +2,12 @@
 
 **Status: design review and recommendations, not implementation approval.** The user owns AWS cost, operations, security and approvals. No AWS resource, policy, key, backup, alert or Terraform state was created or changed in this review. The partial resource inventory was reported by the owner; no live policy, actual S3 contents, S3 snapshot repository or AWS restore was independently verified.
 
+## Current direction: defer scheduled movie snapshots
+
+The owner agreed to the recommendation to **avoid scheduled movie-index snapshots for now**, rather than switch to monthly snapshots. The preferred potential replacement is a reproducible rebuild from GitHub, conditional on verifying the live index has no unique authoritative data and proving the complete data, mappings, configuration and dependencies can restore the index within the two-hour objective. Neither parity nor that recovery time has been demonstrated. Keep any existing snapshots and other backups; do not delete, disable or alter existing resources or policies as a result of this planning decision. The previously approved snapshot retention and last-good-copy protections remain the preservation baseline for existing backups; replacing snapshots as the recovery strategy requires the stated evidence and a reviewed decision. The separate 30-day **search-event archive** is unchanged and remains unfinished.
+
+The older decisions below describe the snapshot-based design and its safeguards; they are not instructions to deploy or schedule snapshots while this decision is pending.
+
 ## 1. Decisions already made
 
 - Separate on-demand staging and production clusters in one AWS account and normally non-overlapping runs; one NAT per cluster is selected, with an availability tradeoff. Budget target: $50/month for the entire AWS account's in-scope resources across both environments, including retained storage. Prices, session counts and actual bill are unknown.

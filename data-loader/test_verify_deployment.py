@@ -274,6 +274,9 @@ class VerifyDeploymentTests(unittest.TestCase):
 
         self.env = dict(os.environ,
                         PATH=f"{self.tmp}{os.pathsep}{os.environ['PATH']}",
+                        # Defense in depth: if the stub is not selected on a
+                        # host, a real kubectl cannot load the user's context.
+                        KUBECONFIG=str(self.tmp / "no-real-kubeconfig"),
                         VERIFY_REPO_ROOT=str(ROOT),
                         INGRESS_URL="http://elastiflix.local:60166/")
 

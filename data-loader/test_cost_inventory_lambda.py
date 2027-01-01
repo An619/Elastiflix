@@ -27,21 +27,22 @@ class CostInventoryTests(unittest.TestCase):
         ec2=FakeClient({"describe_nat_gateways":[{"NatGateways":[{}]}],"describe_volumes":[{"Volumes":[{},{}]}],
                         "describe_instances":[{"Reservations":[{"Instances":[{},{}]}]}]})
         elb=FakeClient({"describe_load_balancers":[{"LoadBalancers":[{}]}]})
-        return eks,ec2,elb
+        classic=FakeClient({"describe_load_balancers":[{"LoadBalancerDescriptions":[{}]},{"LoadBalancerDescriptions":[{}]}]})
+        return eks,ec2,elb,classic
 
     def test_counts_all_pages_without_resource_identifiers(self):
         result=handler.inventory(*self.clients())
         self.assertEqual(result,{"eks_clusters":2,"nat_gateways":1,"load_balancers":1,
-                                 "ec2_instances":2,"unattached_elastic_ips":1,"available_ebs_volumes":2})
+                                 "classic_load_balancers":2,"ec2_instances":2,"unattached_elastic_ips":1,"available_ebs_volumes":2})
 
     def test_malformed_response_is_not_reported_as_zero(self):
-        eks, ec2, elb = self.clients()
+        eks, ec2, elb, classic = self.clients()
         eks.pages["list_clusters"] = [{}]
-        with self.assertRaises(ValueError): handler.inventory(eks, ec2, elb)
+        with self.assertRaises(ValueError): handler.inventory(eks, ec2, elb, classic)
 
     def test_notification_is_counts_only_and_cannot_take_event_commands(self):
-        eks,ec2,elb=self.clients(); sns=FakeClient(); sts=FakeClient()
-        clients={"eks":eks,"ec2":ec2,"elbv2":elb,"sns":sns,"sts":sts}
+        eks,ec2,elb,classic=self.clients(); sns=FakeClient(); sts=FakeClient()
+        clients={"eks":eks,"ec2":ec2,"elbv2":elb,"elb":classic,"sns":sns,"sts":sts}
         def client(name,region_name):
             self.assertEqual(region_name,"us-east-2");return clients[name]
         env={"EXPECTED_ACCOUNT_ID":"123456789012","NOTIFICATION_TOPIC_ARN":"arn:aws:sns:us-east-2:123456789012:synthetic"}
@@ -54,13 +55,13 @@ class CostInventoryTests(unittest.TestCase):
         self.assertTrue(set(ec2.calls) <= {"describe_nat_gateways","describe_volumes","describe_instances","describe_addresses"})
 
     def test_account_mismatch_or_api_failure_never_sends_partial_report(self):
-        eks,ec2,elb=self.clients();sns=FakeClient()
+        eks,ec2,elb,classic=self.clients();sns=FakeClient()
         class Wrong(FakeClient):
             def get_caller_identity(self): return {"Account":"999999999999"}
         for sts, broken in ((Wrong(),False),(FakeClient(),True)):
             with self.subTest(broken=broken):
                 if broken: eks.get_paginator=lambda *_: (_ for _ in ()).throw(ValueError("private"))
-                clients={"eks":eks,"ec2":ec2,"elbv2":elb,"sns":sns,"sts":sts}
+                clients={"eks":eks,"ec2":ec2,"elbv2":elb,"elb":classic,"sns":sns,"sts":sts}
                 env={"EXPECTED_ACCOUNT_ID":"123456789012","NOTIFICATION_TOPIC_ARN":"arn:aws:sns:us-east-2:123456789012:synthetic"}
                 with patch.dict(os.environ,env,clear=True),patch.dict(sys.modules,{"boto3":SimpleNamespace(client=lambda name,region_name:clients[name])}):
                     with self.assertRaisesRegex(RuntimeError,"Cost inventory failed") as error:handler.lambda_handler({},None)

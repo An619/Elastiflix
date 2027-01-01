@@ -35,6 +35,18 @@ data "aws_iam_policy_document" "inventory" {
       values   = ["us-east-2"]
     }
   }
+  dynamic "statement" {
+    for_each = var.enable_optimizer ? [1] : []
+    content {
+      actions   = ["compute-optimizer:GetEnrollmentStatus", "compute-optimizer:GetEC2InstanceRecommendations", "compute-optimizer:GetEBSVolumeRecommendations"]
+      resources = ["*"]
+      condition {
+        test     = "StringEquals"
+        variable = "aws:RequestedRegion"
+        values   = ["us-east-2"]
+      }
+    }
+  }
   statement {
     actions   = ["sns:Publish"]
     resources = [var.notification_topic_arn]
@@ -65,6 +77,8 @@ resource "aws_lambda_function" "inventory" {
     variables = {
       EXPECTED_ACCOUNT_ID    = var.expected_account_id
       NOTIFICATION_TOPIC_ARN = var.notification_topic_arn
+      OPTIMIZER_ENABLED      = tostring(var.enable_optimizer)
+      OPTIMIZER_PROJECT_TAG  = var.optimizer_project_tag
     }
   }
   depends_on = [aws_cloudwatch_log_group.inventory, aws_iam_role_policy.inventory]
@@ -72,6 +86,10 @@ resource "aws_lambda_function" "inventory" {
     precondition {
       condition     = data.aws_region.current.name == "us-east-2" && data.aws_caller_identity.current.account_id == var.expected_account_id
       error_message = "Cost inventory may only be planned for the expected Ohio account."
+    }
+    precondition {
+      condition     = !var.enable_optimizer || var.optimizer_project_tag != ""
+      error_message = "Compute Optimizer requires a reviewed, exact Project tag value."
     }
     precondition {
       condition     = startswith(var.notification_topic_arn, "arn:aws:sns:us-east-2:${var.expected_account_id}:")

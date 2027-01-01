@@ -31,3 +31,19 @@ variable "enable_schedule" {
   type        = bool
   default     = false
 }
+
+variable "enable_optimizer" {
+  description = "Opt in to reading Compute Optimizer recommendations; does not enroll the account."
+  type        = bool
+  default     = false
+}
+
+variable "optimizer_project_tag" {
+  description = "Exact Project tag value for recommendation filtering; required when enabled."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.optimizer_project_tag == "" || can(regex("^[A-Za-z0-9_.-]{1,64}$", var.optimizer_project_tag))
+    error_message = "optimizer_project_tag must be empty or 1-64 letters, numbers, underscores, periods or hyphens."
+  }
+}

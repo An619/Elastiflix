@@ -52,6 +52,11 @@ data "aws_iam_policy_document" "autoscaler" {
     resources = ["*"]
     condition {
       test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["us-east-2"]
+    }
+    condition {
+      test     = "StringEquals"
       variable = "aws:ResourceTag/k8s.io/cluster-autoscaler/enabled"
       values   = ["true"]
     }
@@ -76,6 +81,11 @@ data "aws_iam_policy_document" "autoscaler" {
       "eks:DescribeNodegroup"
     ]
     resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["us-east-2"]
+    }
   }
 }
 

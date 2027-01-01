@@ -20,6 +20,8 @@ class ClusterAutoscalerIdentityTests(unittest.TestCase):
         self.assertIn('aws:ResourceTag/k8s.io/cluster-autoscaler/${var.cluster_name}', source)
         self.assertIn('values   = ["true"]', source)
         self.assertIn('values   = ["owned"]', source)
+        self.assertEqual(source.count('variable = "aws:RequestedRegion"'), 2)
+        self.assertEqual(source.count('values   = ["us-east-2"]'), 2)
         self.assertNotIn('autoscaling:DeleteAutoScalingGroup', source)
 
     def test_candidate_not_called_by_terraform_root(self):

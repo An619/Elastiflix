@@ -5,7 +5,7 @@ Read-only: does not access Elasticsearch, containers, cloud accounts, or secrets
 """
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import subprocess
 import sys
 
@@ -37,10 +37,18 @@ def fingerprint(root=ROOT, paths=INPUTS):
         raise RuntimeError("Unexpected Git commit ID.")
     entries=[]
     for relative in paths:
-        if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
+        # Git tree paths use forward slashes. Reject both POSIX and Windows
+        # absolute/drive paths on every host, including Windows rooted paths.
+        if not isinstance(relative, str) or not relative or "\\" in relative:
             raise ValueError("invalid input path")
-        path = root / relative
-        if path.is_symlink() or not path.is_file():
+        posix = PurePosixPath(relative)
+        windows = PureWindowsPath(relative)
+        if posix.is_absolute() or windows.drive or windows.root or ".." in posix.parts or not posix.parts:
+            raise ValueError("invalid input path")
+        path = root.joinpath(*posix.parts)
+        # Reject symlinked parents as well as the leaf: following a symlinked
+        # directory could fingerprint data outside the selected checkout.
+        if any(root.joinpath(*posix.parts[:i]).is_symlink() for i in range(1, len(posix.parts) + 1)) or not path.is_file():
             raise RuntimeError(f"Input missing or not a regular file: {relative}")
         try:
             content = path.read_bytes()

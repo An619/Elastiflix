@@ -38,10 +38,14 @@ class CatalogRebuildInputsTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"not committed"):
             inputs.fingerprint(self.root,["untracked"])
     def test_refuses_invalid_paths_and_symlinks(self):
-        for path in ("../source","/tmp/outside"):
+        for path in ("../source", "/tmp/outside", "C:/outside", "C:outside", r"\\server\share\file", r"folder\..\source", ""):
             with self.assertRaises(ValueError): inputs.fingerprint(self.root,[path])
         try: (self.root/"alias").symlink_to("source")
         except (OSError,NotImplementedError): self.skipTest("symlinks unavailable")
         with self.assertRaisesRegex(RuntimeError,"regular file"): inputs.fingerprint(self.root,["alias"])
+        (self.root/"dir").mkdir()
+        (self.root/"dir"/"file").write_bytes(b"data")
+        (self.root/"dir-alias").symlink_to("dir", target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError,"regular file"): inputs.fingerprint(self.root,["dir-alias/file"])
 
 if __name__=="__main__":unittest.main()

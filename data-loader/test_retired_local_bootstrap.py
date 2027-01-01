@@ -14,8 +14,13 @@ class RetiredBootstrapTests(unittest.TestCase):
         if not bash:
             self.skipTest('bash is unavailable')
         with tempfile.TemporaryDirectory() as directory:
+            # Windows process startup may require SystemRoot; never inherit the
+            # real PATH, kubeconfig, credentials, or application environment.
+            env = {'PATH': directory}
+            if 'SystemRoot' in os.environ:
+                env['SystemRoot'] = os.environ['SystemRoot']
             result = subprocess.run([bash, str(ROOT / 'bootstrap.sh')],
-                                    cwd=directory, env={'PATH': directory},
+                                    cwd=directory, env=env,
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn('AWS only', result.stderr)

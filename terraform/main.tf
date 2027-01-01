@@ -2,7 +2,7 @@
 
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "5.8.1" # Pinned version (Fixes Checkov CKV_TF_1)
+  version = "6.9.0" # Pinned version (Fixes Checkov CKV_TF_1)
 
   name = "${var.cluster_name}-vpc"
   cidr = "10.0.0.0/16"

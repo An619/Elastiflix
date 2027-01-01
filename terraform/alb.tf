@@ -28,7 +28,7 @@ resource "aws_iam_policy" "alb_controller" {
 
 module "alb_irsa" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
-  version = "5.60.0" # pinned; was "~> 5.0"
+  version = "6.12.0" # pinned; was "~> 5.0"
 
   role_name = "${var.cluster_name}-alb-role"
 

@@ -14,14 +14,13 @@
 ![Argo CD](https://img.shields.io/badge/Argo_CD-EF7B4D?style=for-the-badge&logo=argo&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions_CI/CD-2088FF?style=for-the-badge&logo=github-actions&logoColor=white)
 
-Elastiflix is a **3-tier movie-search application** (React · Node.js · Elasticsearch) wrapped in a full **DevSecOps + GitOps** delivery pipeline: every commit is tested, scanned, containerized, promoted, and rolled out by declarative manifests — with observability, secrets management, and backups included.
+Elastiflix is a **3-tier movie-search application** (React · Node.js · Elasticsearch) with DevSecOps and GitOps configuration. The deployment target is **AWS EKS only**. Local Docker drills are synthetic tests, not a deployment target.
 
-It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those two are not at the same level of maturity — see **[Deployment status](#-deployment-status)** before relying on the AWS path.
+> **Not production-ready:** secure staging, state recovery, ingress, event durability and AWS validation are incomplete. Do not apply infrastructure, use existing state or expose this application based on historical instructions. Start with the [production-readiness tracker](docs/production-readiness-tracker.md) and a reviewed, costed plan. The legacy `bootstrap.sh` is disabled and performs no changes.
 
-> **Live traffic path:** User → NGINX Ingress → Frontend (nginx) → Backend (Express) → Elasticsearch
-> **Deployment path:** `git push` → GitHub Actions (test · scan · build) → Docker Hub → **reviewed promotion PR** bumps the image digest → Argo CD syncs → Kubernetes (canary)
+> **Historical architecture, not an approved deployment:** User → ingress → frontend → backend → Elasticsearch. The actual public HTTPS path and secure staging release remain under review.
 >
-> CI publishes a signed, digest-pinned image and reports it. It does **not** commit to the manifests — promotion is a reviewed commit (ADR-0001).
+> The existing CI configuration describes signed image publication and reviewed promotion. It does **not** prove that images for this branch have been built, signed, deployed or validated. Existing GitOps settings must be reviewed before use.
 
 ## 📸 Application Preview
 
@@ -33,7 +32,9 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 
 <img src="img/elastiflix-architecture.svg" alt="Elastiflix architecture — build, secure, ship, observe" width="100%"/>
 
-### The flow, end to end
+### Historical proposed flow — not verified or approved for this release
+
+The descriptions below are repository capabilities and historical architecture, not evidence of a running system. In particular, the legacy Argo configuration tracks main and may prune resources; do not point it at staging or production without review.
 
 1. **A developer pushes** to a branch / opens a PR. `devsecops.yml` fans out to parallel gates: code tests, Gitleaks, dependency audits, Hadolint, SonarCloud, Trivy, Checkov.
 2. **On merge to `main`** the same gates go green, then `docker-push` builds both images with `docker/build-push-action` and pushes them to Docker Hub with the first **7 characters of the commit SHA** (never `latest`). Tags can collide or be moved; the image digest is the deployment identity.
@@ -75,7 +76,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 | **Filebeat 9.1** | Log shipping | Reads container logs from `/var/lib/docker/containers`, ships to Logstash :5044 |
 | **Metricbeat 9.1** | Metrics shipping | Container & host metrics + ~112 prebuilt dashboards into Kibana |
 | **Redis 7** | Response cache | `SETEX search:<sha256>` keyed on the **full** `react-search-ui` state + `queryConfig`, 300 s TTL; backend **fails open** when Redis is down |
-| **RabbitMQ 3** | Search-event bus | `search_events` queue carries `{term, count, ts}` — 24 h TTL, 10k-message cap, `drop-head` overflow so a silent consumer can't balloon the queue |
+| **RabbitMQ** | Search-event bus | Legacy events omit raw search terms but are best-effort; archive/replay is not deployed or verified |
 
 ### ☁️ Platform & orchestration
 
@@ -83,7 +84,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 |---|---|---|
 | **Docker (multi-stage builds)** | Packaging | `frontend/Dockerfile.prod` (CRA build → unprivileged nginx), `backend/Dockerfile.prod` (deps → runtime, npm removed, `USER node`) |
 | **Docker Compose** | Local one-shot ELK | Full stack + beats + app in one command (`start.sh`) — the fastest way to hack on this repo |
-| **Kubernetes (Minikube / EKS)** | Container orchestration | Namespaces: `elastiflix`, `infra` (Redis/RabbitMQ), `elastic-stack`, `monitoring`, plus `argocd` from the bootstrap (`kubernetes/namespaces/namespaces.yaml`) |
+| **Kubernetes (EKS)** | Container orchestration | Namespaces: `elastiflix`, `infra` (Redis/RabbitMQ), `elastic-stack`, `monitoring`, plus `argocd` from the bootstrap (`kubernetes/namespaces/namespaces.yaml`) |
 | **NGINX Ingress Controller** | Edge routing | Host-based rules: app, API, Kibana, Argo CD, Grafana, MinIO |
 | **Argo Rollouts** | Progressive delivery | Frontend canary Rollout: `10% → 25% → 50% → 100%` with Prometheus-backed AnalysisRuns that abort on failure |
 | **Helm** | Chart management | Infra values (`helm/elasticsearch`, `helm/redis`, `helm/rabbitmq`) + installs Argo CD, ESO, ALB controller, kube-prometheus-stack |
@@ -94,7 +95,7 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 |---|---|---|
 | **Argo CD** | Continuous delivery | Watches `HEAD` (app-of-apps: `argocd-app/elk/infra/ingress/monitoring.yaml`); automated prune + self-heal — the cluster **pulls**, nothing is `kubectl apply`ed by hand |
 | **Docker Hub** (`an619/elastiflix-*`) | Image registry | Seven-character commit tags for convenience; reviewed GitOps promotion pins the digest |
-| **Sealed Secrets** | Encrypted secrets in git | Controller is installed by `bootstrap.sh`, but the tree currently carries **no** `*-sealedsecret.yaml`: Minikube credentials are created as plain Secrets by `bootstrap.sh`. See [Deployment status](#-deployment-status) |
+| **Sealed Secrets** | Encrypted secrets in git | Legacy configuration only; no sealed manifests or verified staging deployment |
 | **External Secrets Operator** | Cloud secrets sync | EKS: syncs AWS Secrets Manager → K8s Secrets via **IRSA** (no static AWS keys); IRSA role scoped to `secret:elastiflix/*` |
 | **GitHub Actions** | CI/CD engine | Reusable workflows fanned out by `devsecops.yml`; all third-party actions **pinned to commit SHAs** |
 | **Elasticsearch SLM snapshots** | Backup & restore | `scripts/elasticsearch-snapshot.sh` is an unverified operator client; automatic policy application is disabled pending a retention-safe design ([backup/DR design](docs/security/phase-6-backup-disaster-recovery.md)) |
@@ -138,57 +139,11 @@ It runs on a laptop (Docker Compose or Minikube) and is built for AWS EKS. Those
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Deployment and local checks
 
-New here? **[docs/runbooks/getting-started-local.md](docs/runbooks/getting-started-local.md)** walks
-from `git clone` to a verified-working deployment, command by command, including the checks that need
-no cluster at all.
+**AWS EKS is the intended deployment target, not an approved deployment.** Do not run a bare `terraform apply` or legacy bootstrap scripts. First review the [production-readiness tracker](docs/production-readiness-tracker.md), [state-recovery design](docs/runbooks/staging-state-recovery-candidate.md), [staging cost review](docs/runbooks/ohio-staging-resource-cost-review.md) and the exact account, isolated state, plan, costs, security and recovery gates. Existing state, buckets, secrets and backups must be preserved.
 
-Pick one workflow — all three run the same app:
-
-### 1. Docker Compose (local ELK demo, ~5 min)
-
-Requirements: Docker Desktop with **≥ 8 GB** RAM, Python 3.
-
-```bash
-git clone https://github.com/An619/Elastiflix.git && cd Elastiflix
-./start.sh        # generates elk/data/movies.ndjson, then compose up
-```
-
-| Service | URL |
-|---|---|
-| Elastiflix | http://localhost:3000 |
-| Kibana | http://localhost:5601 |
-| Elasticsearch | http://localhost:9200 |
-| RabbitMQ management | http://localhost:15672 (`user` / `elastiflix-rabbit-pass`) |
-
-See [README-ELK.md](README-ELK.md) for the Elastic Stack walkthrough and [LEARN.md](LEARN.md) for concepts.
-
-### 2. Minikube + GitOps (local Kubernetes)
-
-```bash
-./bootstrap.sh                 # minikube + Argo CD + apps + sealed secrets
-minikube tunnel                # in a separate admin shell
-./scripts/verify-deployment.sh # 43 read-only checks, prints a verdict and exits 0/1
-```
-
-`rollout status` only proves the containers started; the verifier proves the app answers searches.
-
-Argo CD UI: http://argocd.local (user `admin`; retrieve the generated password with
-`kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`) · App: http://elastiflix.local · API: http://api.elastiflix.local
-
-### 3. AWS EKS (Terraform + Ansible)
-
-> ⚠️ **Status: built and partly proven, not complete.** Read [Deployment status](#-deployment-status) first. The command sequence below is the intended path; the application tier on EKS has not been verified end to end.
-
-```bash
-cd terraform
-terraform init && terraform apply        # VPC, EKS, IAM/IRSA, bastion
-cd ..
-./scripts/bootstrap-eks.sh               # platform: Argo CD, ESO, ALB controller, StorageClass
-```
-
-`bootstrap-eks.sh` applies the EKS-only objects in `kubernetes/aws/` (default `gp3` StorageClass, ESO `ClusterSecretStore`/`ExternalSecrets`) before Argo CD syncs the Applications, because the app depends on both. The third file, `ingress-aws.yaml` (internal ALB), is **opt-in** — `CREATE_ALB_INGRESS=1 ./scripts/bootstrap-eks.sh` — because an ALB is billed hourly and is not Terraform's object, so it survives `terraform destroy`. Without it the app is served by ingress-nginx on a cluster-internal address. See [FROM-SCRATCH.md](FROM-SCRATCH.md) and [docs/runbooks/eks-day.md](docs/runbooks/eks-day.md).
+The [grouped local checks](docs/runbooks/local-readiness-batch.md) exercise selected tests and backend-free Terraform validation. They do not create cloud resources, and passing them does not prove production readiness. Some older documentation is retained as historical evidence and is not an execution runbook.
 
 ---
 
@@ -220,8 +175,8 @@ bucket or other artifact is gone. Check the relevant AWS inventory independently
 and distinguish intentionally retained resources from unintended leftovers.
 
 **Other known gaps:** the Kubernetes Checkov gate contains resource-level
-suppressions; no `*-sealedsecret.yaml` exists, and the Minikube bootstrap creates
-Kubernetes Secrets. These are implementation facts, not proof of current state.
+suppressions and no `*-sealedsecret.yaml` exists. The historical local bootstrap
+is now disabled. These are implementation facts, not proof of current state.
 See [the screenshot evidence audit](docs/decks/README.md) before reusing any
 image or generated deck.
 
@@ -291,7 +246,7 @@ CI enforces **≥ 80% coverage on new code** via the SonarCloud Quality Gate.
 - [docs/adr](docs/adr/README.md) — architecture decision records (why GitOps, why SHA tags, why canary)
 - [docs/security](docs/security/phase-1-cicd-devsecops.md) — phases 1-6: CI/CD gates, Kubernetes hardening, GitOps, observability, backup and DR
 - [docs/runbooks/phase-7-finops-demo-cost-controls.md](docs/runbooks/phase-7-finops-demo-cost-controls.md) — phase 7: AWS Budgets, actual and forecast alerts at four thresholds
-- [docs/runbooks/phase-validation-minikube-to-eks.md](docs/runbooks/phase-validation-minikube-to-eks.md) — prove each phase on Minikube before migrating to EKS
+- [docs/production-readiness-tracker.md](docs/production-readiness-tracker.md) — current AWS-only scope, gaps and review gates
 
 ## 🤝 Contributing
 

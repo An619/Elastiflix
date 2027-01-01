@@ -1,5 +1,7 @@
 # Getting started locally — clone to "it works", command by command
 
+> **HISTORICAL — DO NOT EXECUTE.** The project now targets AWS only. The former local-cluster bootstrap is disabled; this document contains obsolete, potentially unsafe commands and is retained only as historical evidence. Follow the [production-readiness tracker](../production-readiness-tracker.md) and reviewed AWS plan instead.
+
 Two ways to run Elastiflix on your own machine. **Start with Path A** (Docker Compose): it is the
 fastest way to see the application working, and if something is wrong you find out in ten minutes
 rather than after a Minikube install. Path B (Minikube) is the Kubernetes/GitOps path and is what the

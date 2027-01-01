@@ -1,5 +1,7 @@
 # Phase-by-phase validation on Minikube, then EKS
 
+> **HISTORICAL — DO NOT EXECUTE.** The project now targets AWS only. The former local-cluster bootstrap is disabled; this document contains obsolete, potentially unsafe commands and is retained only as historical evidence. Follow the [production-readiness tracker](../production-readiness-tracker.md) and reviewed AWS plan instead.
+
 **Purpose:** prove each of the seven phases works, on a local cluster first, then on EKS.
 Every command, port, hostname, resource name and expected output below was read out of this
 tree — none are invented. Where an expected output depends on your machine, it says so.

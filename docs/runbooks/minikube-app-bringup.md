@@ -1,5 +1,7 @@
 # Bring up the full application on Minikube — commands, expected output, and the fixes
 
+> **HISTORICAL — DO NOT EXECUTE.** The project now targets AWS only. The former local-cluster bootstrap is disabled; this document contains obsolete, potentially unsafe commands and is retained only as historical evidence. Follow the [production-readiness tracker](../production-readiness-tracker.md) and reviewed AWS plan instead.
+
 **Companion to** `phase-validation-minikube-to-eks.md` (that one proves the *security controls*;
 this one proves the *product*: can a user search for a movie?).
 

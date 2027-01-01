@@ -3,7 +3,7 @@
 
 Run from any directory with a Python environment containing scripts/requirements.txt
 and with backend/frontend dependencies already installed via npm ci. Terraform
-validation uses a disposable copy of the standalone cost-inventory module and
+validation uses a disposable copy of the standalone cost-inventory and cluster-autoscaler identity modules and
 may download a provider. This is not a substitute for an AWS plan or a real
 integration/recovery test. Results are printed to the terminal, not persisted.
 """
@@ -74,19 +74,21 @@ def main():
     else:
         # Copy source only: never initialize an existing backend or touch a
         # workspace's Terraform state/lock files. No Terraform plan or apply.
-        with tempfile.TemporaryDirectory(prefix='elastiflix-cost-module-') as temp:
-            source = ROOT / 'terraform/modules/cost-inventory'
-            for file in source.glob('*.tf'):
-                shutil.copy2(file, Path(temp) / file.name)
-            initialized = execute('Terraform module init (backend disabled)',
-                                  [terraform, 'init', '-backend=false', '-input=false', '-no-color'], temp, 600)
-            results.append(('Terraform init', initialized))
-            if initialized:
-                results.append(('Terraform validate', execute('Terraform module validate',
-                               [terraform, 'validate', '-no-color'], temp, 120)))
-            else:
-                results.append(('Terraform validate', False))
-                print('Terraform validate: NOT RUN because init failed', flush=True)
+        for module in ('cost-inventory', 'cluster-autoscaler-identity'):
+            with tempfile.TemporaryDirectory(prefix='elastiflix-module-') as temp:
+                source = ROOT / 'terraform/modules' / module
+                for file in source.glob('*.tf'):
+                    shutil.copy2(file, Path(temp) / file.name)
+                label = f'Terraform {module}'
+                initialized = execute(f'{label} init (backend disabled)',
+                                      [terraform, 'init', '-backend=false', '-input=false', '-no-color'], temp, 600)
+                results.append((f'{label} init', initialized))
+                if initialized:
+                    results.append((f'{label} validate', execute(f'{label} validate',
+                                   [terraform, 'validate', '-no-color'], temp, 120)))
+                else:
+                    results.append((f'{label} validate', False))
+                    print(f'{label} validate: NOT RUN because init failed', flush=True)
 
     print('\n=== Summary ===', flush=True)
     for label, passed in results:

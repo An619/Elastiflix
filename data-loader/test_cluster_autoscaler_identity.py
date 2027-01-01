@@ -24,9 +24,7 @@ class ClusterAutoscalerIdentityTests(unittest.TestCase):
         self.assertEqual(source.count('values   = ["us-east-2"]'), 2)
         self.assertNotIn('autoscaling:DeleteAutoScalingGroup', source)
 
-    def test_candidate_not_called_by_terraform_root(self):
-        for tf in (ROOT / 'terraform').glob('*.tf'):
-            self.assertNotIn('modules/cluster-autoscaler-identity', tf.read_text())
+    def test_module_inputs_have_region_and_account_guards(self):
         variables = (MODULE / 'variables.tf').read_text()
         self.assertIn('oidc\\\\.eks\\\\.us-east-2', variables)
         self.assertIn('^[0-9]{12}$', variables)

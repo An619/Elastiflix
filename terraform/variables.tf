@@ -132,3 +132,19 @@ variable "public_subnet_cidrs" {
   type        = list(string)
   default     = ["10.0.101.0/24", "10.0.102.0/24", "10.0.103.0/24"]
 }
+
+variable "enable_cluster_autoscaler_identity" {
+  description = "Opt in to creating a scoped node-autoscaler IRSA role after a reviewed plan; does not install the controller."
+  type        = bool
+  default     = false
+}
+
+variable "cluster_autoscaler_expected_account_id" {
+  description = "Expected account for the optional node-autoscaler identity; mandatory when enabled."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.cluster_autoscaler_expected_account_id == "" || can(regex("^[0-9]{12}$", var.cluster_autoscaler_expected_account_id))
+    error_message = "cluster_autoscaler_expected_account_id must be empty or exactly 12 digits."
+  }
+}

@@ -3,8 +3,8 @@
 
 Run from any directory with a Python environment containing scripts/requirements.txt
 and with backend/frontend dependencies already installed via npm ci. Terraform
-validation uses a disposable copy of the standalone cost-inventory and cluster-autoscaler identity modules and
-may download a provider. This is not a substitute for an AWS plan or a real
+validation uses disposable copies of selected Terraform modules and the EKS root
+and may download providers and registry modules. This is not a substitute for an AWS plan or a real
 integration/recovery test. Results are printed to the terminal, not persisted.
 """
 import argparse
@@ -30,6 +30,19 @@ def execute(label, command, cwd, timeout):
         return False
     print(f"{label}: {'PASS' if completed.returncode == 0 else 'FAIL'}", flush=True)
     return completed.returncode == 0
+
+
+def copy_terraform_root(source, destination):
+    """Copy only configuration inputs; never copy state, credentials or caches."""
+    source, destination = Path(source), Path(destination)
+    for pattern, directory in (('*.tf', Path('.')), ('*.json', Path('policies')),
+                               ('*.tf', Path('modules/bastion')),
+                               ('*.tf', Path('modules/cluster-autoscaler-identity'))):
+        target = destination / directory
+        target.mkdir(parents=True, exist_ok=True)
+        for file in (source / directory).glob(pattern):
+            if file.is_file() and not file.is_symlink():
+                shutil.copy2(file, target / file.name)
 
 
 def main():
@@ -93,6 +106,19 @@ def main():
                 else:
                     results.append((f'{label} validate', False))
                     print(f'{label} validate: NOT RUN because init failed', flush=True)
+
+        with tempfile.TemporaryDirectory(prefix='elastiflix-eks-root-') as temp:
+            copy_terraform_root(ROOT / 'terraform', temp)
+            label = 'Terraform EKS root'
+            initialized = execute(f'{label} init (backend disabled)',
+                                  [terraform, 'init', '-backend=false', '-input=false', '-no-color'], temp, 600)
+            results.append((f'{label} init', initialized))
+            if initialized:
+                results.append((f'{label} validate', execute(f'{label} validate',
+                               [terraform, 'validate', '-no-color'], temp, 120)))
+            else:
+                results.append((f'{label} validate', False))
+                print(f'{label} validate: NOT RUN because init failed', flush=True)
 
     print('\n=== Summary ===', flush=True)
     for label, passed in results:

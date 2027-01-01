@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +21,21 @@ class BatchTests(unittest.TestCase):
             patcher = patch.object(batch.sys, stream, new=io.StringIO())
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_root_copy_excludes_state_and_unreviewed_files(self):
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
+            root = Path(source)
+            (root / 'modules/bastion').mkdir(parents=True)
+            (root / 'modules/cluster-autoscaler-identity').mkdir(parents=True)
+            (root / 'policies').mkdir()
+            for name in ('main.tf', 'modules/bastion/main.tf',
+                         'modules/cluster-autoscaler-identity/main.tf', 'policies/allowed.json',
+                         'terraform.tfstate', 'secret.tfvars', '.terraform.lock.hcl'):
+                (root / name).write_text('synthetic', encoding='utf-8')
+            batch.copy_terraform_root(root, target)
+            copied = {str(p.relative_to(target)).replace('\\', '/') for p in Path(target).rglob('*') if p.is_file()}
+            self.assertEqual(copied, {'main.tf', 'modules/bastion/main.tf',
+                                     'modules/cluster-autoscaler-identity/main.tf', 'policies/allowed.json'})
 
     def test_execute_handles_failure_timeout_and_os_error(self):
         with patch.object(batch.subprocess, 'run', return_value=subprocess.CompletedProcess(['x'], 0)):

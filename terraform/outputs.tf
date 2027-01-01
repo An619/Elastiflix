@@ -36,3 +36,8 @@ output "ebs_csi_role_arn" {
   description = "IRSA role ARN for the EBS CSI driver"
   value       = module.ebs_csi_irsa.iam_role_arn
 }
+
+output "cluster_autoscaler_identity_role_arn" {
+  description = "Optional reviewed autoscaler IRSA role, or null when disabled; controller is separate."
+  value       = var.enable_cluster_autoscaler_identity ? module.cluster_autoscaler_identity[0].role_arn : null
+}

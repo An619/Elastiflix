@@ -16,6 +16,8 @@ test("security headers cover health, missing API routes, preflight and JSON erro
   assert.equal(res.status, 200); secure(res, false);
   res = await request(app).get("/api/not-a-route");
   assert.equal(res.status, 404); secure(res, true);
+  res = await request(app).post("/API/SEARCH").send({state: {searchTerm: "x".repeat(257)}});
+  assert.equal(res.status, 400); secure(res, true);
   res = await request(app).options("/api/search");
   secure(res, true);
   res = await request(app).post("/api/search").set("content-type", "application/json").send('{"bad":');

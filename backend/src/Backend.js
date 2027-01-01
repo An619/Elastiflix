@@ -30,7 +30,9 @@ app.use((req, res, next) => {
   res.set("X-Content-Type-Options", "nosniff");
   res.set("X-Frame-Options", "DENY");
   res.set("Referrer-Policy", "no-referrer");
-  if (req.path === "/api" || req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
+  // Express routing is case-insensitive by default, so match it here too.
+  const path = req.path.toLowerCase();
+  if (path === "/api" || path.startsWith("/api/")) res.set("Cache-Control", "no-store");
   next();
 });
 if (localCorsEnabled(process.env.LOCAL)) {

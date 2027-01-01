@@ -3,6 +3,7 @@
 import {S3Client} from "@aws-sdk/client-s3";
 import amqp from "amqplib";
 import {eventReplayConfig} from "./eventReplayConfig.js";
+import {archiveS3ClientOptions} from "./archiveS3ClientOptions.js";
 import {createS3EventReplayService} from "./s3EventReplayService.js";
 import {drainEventReplayService} from "./eventReplayService.js";
 
@@ -24,7 +25,7 @@ async function shutdown(code) {
 }
 try {
   const config=eventReplayConfig();
-  client=new S3Client({region:"us-east-2",maxAttempts:2,ignoreConfiguredEndpointUrls:true});
+  client=new S3Client(archiveS3ClientOptions());
   service=createS3EventReplayService({client,connect:()=>amqp.connect(config.rabbitUrl,
     {ca:config.rabbitCA,rejectUnauthorized:true,timeout:10000}),archiveBucket:config.archiveBucket,
     markerBucket:config.markerBucket,expectedBucketOwner:config.expectedBucketOwner,

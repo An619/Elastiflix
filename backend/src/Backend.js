@@ -13,6 +13,7 @@ import { createSearchAdmission } from "./searchAdmission.js";
 import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
+import { archiveS3ClientOptions } from "./archiveS3ClientOptions.js";
 import { createEventBrokerSupervisor } from "./eventBrokerSupervisor.js";
 import { eventArchiveBrokerTLS } from "./eventArchiveBrokerTLS.js";
 import { localCorsEnabled } from "./localCors.js";
@@ -177,9 +178,9 @@ async function initializeEventDelivery() {
   }
   try {
     const {S3Client, PutObjectCommand, HeadObjectCommand} = await import("@aws-sdk/client-s3");
-    // Ignore inherited endpoint overrides for the real archive client, as the
-    // replay client does. Region and bucket-owner guards remain necessary.
-    const client = new S3Client({region: "us-east-2", maxAttempts: 2, ignoreConfiguredEndpointUrls: true});
+    // Region, endpoint override handling, and request timeout settings are
+    // shared with replay. Bucket-owner and effective IAM checks remain needed.
+    const client = new S3Client(archiveS3ClientOptions());
     const store = createS3EventArchiveStore({client, PutObjectCommand, HeadObjectCommand, bucket, kmsKeyId, expectedBucketOwner});
     archiveRuntime = createEventArchiveRuntime({store});
     archiveRuntime.start();

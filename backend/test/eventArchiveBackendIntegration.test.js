@@ -43,7 +43,8 @@ mock.module("../src/SearchConnector.js", {defaultExport: {onSearch: async () => 
 test("opt-in search remains public and archives before a confirmed versioned publish", {timeout: 20000}, async () => {
   const {app} = await import("../src/Backend.js");
   await queueChecked; await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(s3Options, {region: "us-east-2", maxAttempts: 2, ignoreConfiguredEndpointUrls: true});
+  assert.deepEqual(s3Options, {region: "us-east-2", maxAttempts: 2, ignoreConfiguredEndpointUrls: true,
+    requestHandler: {connectionTimeout: 5000, requestTimeout: 15000, socketTimeout: 15000, throwOnRequestTimeout: true}});
   const response = await request(app).post("/api/search").send({state: {searchTerm: "synthetic-private-term"}, queryConfig:{}});
   assert.equal(response.status, 200);
   await confirmed; await new Promise(resolve => setImmediate(resolve));

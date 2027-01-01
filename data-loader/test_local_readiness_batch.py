@@ -63,4 +63,28 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(execute.call_count, 6)
         self.assertFalse(any('terraform' in str(call).lower() for call in execute.call_args_list))
 
+    def test_full_run_covers_all_disposable_terraform_candidates(self):
+        calls = []
+        def fake_execute(label, command, cwd, timeout):
+            calls.append((label, command))
+            if 'init (backend disabled)' in label:
+                self.assertIn('-backend=false', command)
+                self.assertNotEqual(Path(cwd), ROOT / 'terraform')
+                self.assertTrue((Path(cwd) / 'main.tf').exists())
+                self.assertFalse((Path(cwd) / 'terraform.tfstate').exists())
+            return True
+        with patch.object(batch.shutil, 'which', return_value='/mock/tool'), \
+             patch.object(batch.importlib.util, 'find_spec', return_value=object()), \
+             patch.object(Path, 'is_dir', return_value=True), \
+             patch.object(batch, 'execute', side_effect=fake_execute), \
+             patch.object(batch.sys, 'argv', ['batch']):
+            self.assertEqual(batch.main(), 0)
+        labels = [label for label, _ in calls]
+        self.assertIn('Terraform root input guards (provider-free)', labels)
+        for candidate in ('cost-inventory', 'cluster-autoscaler-identity', 'event-archive',
+                          'event-archive-identity', 'movie-snapshot-repository', 'snapshot-irsa',
+                          'finops root', 'staging-state-bootstrap root', 'EKS root'):
+            self.assertIn(f'Terraform {candidate} init (backend disabled)', labels)
+            self.assertIn(f'Terraform {candidate} validate', labels)
+
 if __name__ == '__main__': unittest.main()

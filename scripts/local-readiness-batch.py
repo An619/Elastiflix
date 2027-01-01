@@ -3,8 +3,8 @@
 
 Run from any directory with a Python environment containing scripts/requirements.txt
 and with backend/frontend dependencies already installed via npm ci. Terraform
-validation uses disposable copies of selected Terraform modules and the EKS root
-and may download providers and registry modules. This is not a substitute for an AWS plan or a real
+validation uses disposable copies of Terraform modules and roots and may download
+providers and registry modules. This is not a substitute for an AWS plan or a real
 integration/recovery test. Results are printed to the terminal, not persisted.
 """
 import argparse
@@ -89,14 +89,26 @@ def main():
     if args.skip_terraform:
         print('\nTerraform validation: SKIPPED (partial run)', flush=True)
     else:
+        results.append(('Terraform root input guards', execute('Terraform root input guards (provider-free)',
+                       [sys.executable, str(ROOT / 'scripts/test-terraform-root-variables.py')], ROOT, 600)))
         # Copy source only: never initialize an existing backend or touch a
         # workspace's Terraform state/lock files. No Terraform plan or apply.
-        for module in ('cost-inventory', 'cluster-autoscaler-identity'):
-            with tempfile.TemporaryDirectory(prefix='elastiflix-module-') as temp:
-                source = ROOT / 'terraform/modules' / module
+        candidates = (
+            ('cost-inventory', ROOT / 'terraform/modules/cost-inventory'),
+            ('cluster-autoscaler-identity', ROOT / 'terraform/modules/cluster-autoscaler-identity'),
+            ('event-archive', ROOT / 'terraform/modules/event-archive'),
+            ('event-archive-identity', ROOT / 'terraform/modules/event-archive-identity'),
+            ('movie-snapshot-repository', ROOT / 'terraform/modules/movie-snapshot-repository'),
+            ('snapshot-irsa', ROOT / 'terraform/modules/snapshot-irsa'),
+            ('finops root', ROOT / 'terraform/finops'),
+            ('staging-state-bootstrap root', ROOT / 'terraform/staging-state-bootstrap'),
+        )
+        for candidate, source in candidates:
+            with tempfile.TemporaryDirectory(prefix='elastiflix-terraform-') as temp:
                 for file in source.glob('*.tf'):
-                    shutil.copy2(file, Path(temp) / file.name)
-                label = f'Terraform {module}'
+                    if file.is_file() and not file.is_symlink():
+                        shutil.copy2(file, Path(temp) / file.name)
+                label = f'Terraform {candidate}'
                 initialized = execute(f'{label} init (backend disabled)',
                                       [terraform, 'init', '-backend=false', '-input=false', '-no-color'], temp, 600)
                 results.append((f'{label} init', initialized))

@@ -94,17 +94,15 @@ variable "cluster_endpoint_public_access_cidrs" {
   # nobody can reach - a silent failure, where an empty list is an obvious one.
   default = []
 
-  validation {
-    condition     = !contains(var.cluster_endpoint_public_access_cidrs, "0.0.0.0/0")
-    error_message = "cluster_endpoint_public_access_cidrs must not contain 0.0.0.0/0; the control plane endpoint cannot be world-reachable."
-  }
-
+  # cidrnetmask validates IPv4 syntax and the prefix range. Reject every /0,
+  # including non-canonical host addresses such as 0.0.0.1/0. This does not
+  # establish that a broader range (or several ranges combined) is trusted.
   validation {
     condition = alltrue([
       for c in var.cluster_endpoint_public_access_cidrs :
-      c != "0.0.0.0/0" && can(regex("^[0-9.]+/[0-9]+$", c))
+      can(regex("^[0-9.]+/[0-9]+$", c)) && try(cidrnetmask(c) != "" && tonumber(split("/", c)[1]) > 0, false)
     ])
-    error_message = "Each entry must be a CIDR such as 203.0.113.7/32."
+    error_message = "Each public endpoint CIDR must be a valid IPv4 CIDR with a prefix from /1 to /32; /0 is not allowed."
   }
 }
 

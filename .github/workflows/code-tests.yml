@@ -94,6 +94,8 @@ jobs:
               uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
               with:
                   terraform_version: 1.9.8
+            - name: Test Terraform root input guards without AWS
+              run: python3 scripts/test-terraform-root-variables.py
             - name: Report Terraform formatting differences
               run: |
                   terraform fmt -diff -recursive terraform/ > /tmp/terraform-fmt.diff || true

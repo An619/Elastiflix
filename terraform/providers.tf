@@ -1,6 +1,7 @@
 
 terraform {
-  required_version = ">= 1.5.0"
+  # Root variable validations refer to other variables, supported since 1.9.
+  required_version = ">= 1.9.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"

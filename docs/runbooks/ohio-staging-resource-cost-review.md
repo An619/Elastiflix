@@ -48,3 +48,15 @@ The rate references are published EKS standard pricing [1](https://aws.amazon.co
 6. Agree the exact release and synthetic test sequence, non-destructive rollback and resource-by-resource cleanup. PVC reclaim policies, controller-created load balancers, NAT EIPs and persistent buckets/keys must be reviewed individually; never bulk-delete by label or delete existing state, secrets or last backups. Production requires its own later plan and review.
 
 Until these gates are satisfied, **do not apply Terraform, create a cluster, expose a service, delete resources, or merge to main**. Completing this document did not authorize or perform any of those actions.
+
+### Optional offline plan screening
+
+`scripts/review-staging-plan.py` is a **first-pass structural screen**, not an approval or substitute for the preceding checks. It does not call Terraform or AWS. Given Terraform's JSON representation of a saved plan and a separately prepared JSON array of exact reviewed managed-resource addresses, it rejects updates, deletes, replacements, imports, moves, existing managed resources, drift, deferred changes, incomplete plans, and creates not exactly matching the list. It intentionally rejects older Terraform JSON that lacks explicit `complete`, `errored` or `applyable` fields. Human review must still check the exact account, region, backend/state, names, contents, IAM policies, resource attributes and unknown values, data sources, costs, outputs and controller-created resources. A successful result does not prove isolation or grant permission to apply; the reviewed binary plan can become stale, and rerunning a plan requires a new review.
+
+A saved plan and its JSON can contain **plaintext secrets**, even when marked sensitive. Use an access-restricted local directory outside Git (the repository's ignored `.secrets/` is one option), avoid cloud sharing or posting output, and securely dispose of local copies under your normal policy. Resource addresses and screen output can themselves contain sensitive map keys; review before sharing. Once a separately approved, isolated staging plan exists, a local operator can generate its JSON with `terraform show -json` and prepare the address list by independently reviewing that exact plan, then run:
+
+```sh
+python scripts/review-staging-plan.py .secrets/staging-plan.json .secrets/staging-reviewed-addresses.json
+```
+
+No plan or address list is included in this repository; do not generate either against the existing state as an experiment.

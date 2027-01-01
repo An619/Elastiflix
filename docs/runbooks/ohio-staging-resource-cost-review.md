@@ -60,3 +60,7 @@ python scripts/review-staging-plan.py .secrets/staging-plan.json .secrets/stagin
 ```
 
 No plan or address list is included in this repository; do not generate either against the existing state as an experiment.
+
+### Owner-reported billing check
+
+The owner supplied output for account-wide Cost Explorer UnblendedCost for **2026-12-01 through 2027-01-01 (end exclusive)**: `-0.0000000125 USD`, marked **estimated** (effectively zero at normal billing precision). This is December, not a current-month charge or a forecast of the planned deployment. The same output listed one monthly COST budget named `Monthly-$1-budget` with a $1 limit, $0 actual spend and $0.033 forecast. The reported budget is not the approved $50 threshold; its notification thresholds, subscribers, delivery and cost basis were not included, and budget alerts do not cap spend. Preserve the existing budget unless a separately reviewed change is appropriate; a $50 account-wide budget and confirmed email alerts remain unverified. Account identity and actual credentials were not shared. No AWS changes were made from this evidence.

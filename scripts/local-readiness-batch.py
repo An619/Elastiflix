@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Run the non-AWS readiness checks together; no deployment or cloud API calls.
+
+Run from any directory with a Python environment containing scripts/requirements.txt
+and with backend/frontend dependencies already installed via npm ci. Terraform
+validation uses a disposable copy of the standalone cost-inventory module and
+may download a provider. This is not a substitute for an AWS plan or a real
+integration/recovery test. Results are printed to the terminal, not persisted.
+"""
+import argparse
+import importlib.util
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def execute(label, command, cwd, timeout):
+    print(f"\n=== {label} ===", flush=True)
+    try:
+        completed = subprocess.run(command, cwd=cwd, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        print(f"{label}: TIMEOUT after {timeout}s", flush=True)
+        return False
+    except OSError:
+        print(f"{label}: could not start command", flush=True)
+        return False
+    print(f"{label}: {'PASS' if completed.returncode == 0 else 'FAIL'}", flush=True)
+    return completed.returncode == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--skip-terraform', action='store_true',
+                        help='Skip Terraform validation; makes this a partial run.')
+    args = parser.parse_args()
+    npm = shutil.which('npm.cmd' if sys.platform == 'win32' else 'npm')
+    terraform = shutil.which('terraform')
+    missing = []
+    if not npm:
+        missing.append('npm')
+    if not terraform and not args.skip_terraform:
+        missing.append('terraform')
+    for module in ('yaml', 'promql_parser'):
+        if importlib.util.find_spec(module) is None:
+            missing.append(module)
+    for app in ('backend', 'frontend'):
+        if not (ROOT / app / 'node_modules').is_dir():
+            missing.append(f'{app}/node_modules')
+    if missing:
+        print('Prerequisites missing: ' + ', '.join(missing), file=sys.stderr)
+        print('Install scripts/requirements.txt and run npm ci in backend and frontend; install Terraform.', file=sys.stderr)
+        print('No checks were started.', file=sys.stderr)
+        return 2
+
+    print('Offline/local checks only: no AWS state, resources or credentials are read intentionally.', flush=True)
+    results = []
+    checks = [
+        ('Backend tests', [npm, 'test'], ROOT / 'backend', 600),
+        ('Frontend tests', [npm, 'test'], ROOT / 'frontend', 600),
+        ('Frontend build', [npm, 'run', 'build'], ROOT / 'frontend', 600),
+        ('Python suite', [sys.executable, '-m', 'unittest', 'discover', '-p', 'test*.py'], ROOT / 'data-loader', 600),
+        ('Security lab generated files', [sys.executable, str(ROOT / 'scripts/generate-security-lab-configmaps.py'), '--check'], ROOT, 60),
+        ('Security staging generated files', [sys.executable, str(ROOT / 'scripts/generate-security-staging.py'), '--check'], ROOT, 60),
+    ]
+    for label, command, cwd, timeout in checks:
+        results.append((label, execute(label, command, cwd, timeout)))
+
+    if args.skip_terraform:
+        print('\nTerraform validation: SKIPPED (partial run)', flush=True)
+    else:
+        # Copy source only: never initialize an existing backend or touch a
+        # workspace's Terraform state/lock files. No Terraform plan or apply.
+        with tempfile.TemporaryDirectory(prefix='elastiflix-cost-module-') as temp:
+            source = ROOT / 'terraform/modules/cost-inventory'
+            for file in source.glob('*.tf'):
+                shutil.copy2(file, Path(temp) / file.name)
+            initialized = execute('Terraform module init (backend disabled)',
+                                  [terraform, 'init', '-backend=false', '-input=false', '-no-color'], temp, 600)
+            results.append(('Terraform init', initialized))
+            if initialized:
+                results.append(('Terraform validate', execute('Terraform module validate',
+                               [terraform, 'validate', '-no-color'], temp, 120)))
+            else:
+                results.append(('Terraform validate', False))
+                print('Terraform validate: NOT RUN because init failed', flush=True)
+
+    print('\n=== Summary ===', flush=True)
+    for label, passed in results:
+        print(f"{label}: {'PASS' if passed else 'FAIL / NOT RUN'}", flush=True)
+    if args.skip_terraform:
+        print('Terraform validation: SKIPPED', flush=True)
+    print('Not tested: real Docker services, Kubernetes, AWS IAM/networking, TLS origin, retention, recovery, costs or alert delivery.', flush=True)
+    if args.skip_terraform or not all(passed for _, passed in results):
+        print('Result: INCOMPLETE or FAILED; not production readiness evidence.', flush=True)
+        return 1
+    print('Result: LOCAL CHECKS PASSED; not production readiness evidence.', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

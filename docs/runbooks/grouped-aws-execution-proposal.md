@@ -39,3 +39,7 @@ An unwired, disabled-by-default [cost-inventory Lambda candidate](../../terrafor
 ### Owner-reported Ohio inventory refresh
 
 The owner ran the selected-resource read-only inventory after the `dd814b8` changes and reported zero Ohio EKS clusters, running/stopped/pending EC2 instances, pending/available/deleting NAT gateways, ELBv2 or classic load balancers, EBS volumes, Elastic IPs, owned EBS snapshots and CloudWatch log groups; Secrets Manager reported **2** secrets. The earlier failed attempt stopped at account confirmation and performed no inventory. The supplied successful output did not include the account ID or execution date. Preserve both secrets; their values were not requested. This is a partial, point-in-time report—not proof that all AWS resources, other regions, buckets, retained data or account-wide costs are absent. It does not confirm identity, billing, Free Tier eligibility, ownership, backups or an AWS plan, and authorizes no apply or deletion.
+
+### Detailed staging resource review
+
+See the [Ohio staging resource and cost review](ohio-staging-resource-cost-review.md) for the proposed resource boundaries, an explicitly partial five-hour price illustration and unresolved pre-apply gates. This is not an executable plan or a current account quote.

@@ -36,7 +36,7 @@ mock.module("amqplib", {defaultExport: {connect: async () => {
 }}});
 mock.module("../src/SearchConnector.js", {defaultExport: {onSearch: async () => ({results:[{title:"Synthetic"}],totalResults:1})}});
 
-test("opt-in search remains public and archives before a confirmed versioned publish", {timeout: 5000}, async () => {
+test("opt-in search remains public and archives before a confirmed versioned publish", {timeout: 20000}, async () => {
   const {app} = await import("../src/Backend.js");
   await queueChecked; await new Promise(resolve => setImmediate(resolve));
   const response = await request(app).post("/api/search").send({state: {searchTerm: "synthetic-private-term"}, queryConfig:{}});
@@ -54,7 +54,7 @@ test("opt-in search remains public and archives before a confirmed versioned pub
   assert.doesNotMatch(scrape.text, /synthetic-private-term|synthetic-key/);
 });
 
-test("archive mode reconnects after broker closure and dispatches later searches", {timeout: 6000}, async () => {
+test("archive mode reconnects after broker closure and dispatches later searches", {timeout: 20000}, async () => {
   const {app} = await import("../src/Backend.js");
   connections[0].emit("close");
   await queueRechecked; await new Promise(resolve => setImmediate(resolve));

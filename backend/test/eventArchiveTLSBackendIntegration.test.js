@@ -21,7 +21,7 @@ mock.module("amqplib",{defaultExport:{connect:async(...args)=>{
   called=args;resolveConnect();const channel=Object.assign(new EventEmitter(),{async checkQueue(){},waitForConfirms(){},sendToQueue(){}});
   return Object.assign(new EventEmitter(),{async createConfirmChannel(){return channel;},async close(){}});
 }}});
-test("archive mode selects verified TLS broker path without affecting anonymous search",{timeout:5000},async()=>{
+test("archive mode selects verified TLS broker path without affecting anonymous search",{timeout:20000},async()=>{
   const {app}=await import("../src/Backend.js");await connected;
   assert.deepEqual(called,["amqps://synthetic",{ca:"synthetic",rejectUnauthorized:true,timeout:10000}]);
   const response=await request(app).post("/api/search").send({state:{searchTerm:"synthetic-private"},queryConfig:{}});

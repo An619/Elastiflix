@@ -9,7 +9,7 @@
     "event-consumer": "node src/eventConsumerMain.js",
     "event-replay": "node src/eventReplayMain.js",
     "dev": "nodemon src/Backend.js",
-    "test": "node --experimental-test-module-mocks --test",
+    "test": "node --experimental-test-module-mocks --test --test-concurrency=4",
     "test:coverage": "c8 --reporter=lcov --report-dir=coverage node --experimental-test-module-mocks --test"
   },
   "dependencies": {

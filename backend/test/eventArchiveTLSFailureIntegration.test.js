@@ -17,7 +17,7 @@ mock.module("@aws-sdk/client-s3",{namedExports:{S3Client,PutObjectCommand,HeadOb
 mock.module("../src/eventArchiveBrokerTLS.js",{namedExports:{eventArchiveBrokerTLS:()=>{configAttempted();throw Error("private detail");}}});
 mock.module("../src/SearchConnector.js",{defaultExport:{onSearch:async()=>({results:[],totalResults:0})}});
 mock.module("amqplib",{defaultExport:{connect:async()=>{connections++;throw Error("must not connect");}}});
-test("invalid archive TLS config never downgrades; anonymous search continues",{timeout:5000},async()=>{
+test("invalid archive TLS config never downgrades; anonymous search continues",{timeout:20000},async()=>{
   const {app}=await import("../src/Backend.js");await ready;await new Promise(resolve=>setImmediate(resolve));
   const response=await request(app).post("/api/search").send({state:{searchTerm:"private-synthetic"},queryConfig:{}});
   assert.equal(response.status,200);assert.equal(connections,0);

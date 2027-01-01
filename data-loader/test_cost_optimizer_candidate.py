@@ -98,6 +98,46 @@ class OptimizerTests(unittest.TestCase):
         self.assertNotIn('compute-optimizer:UpdateEnrollmentStatus', tf)
         self.assertNotIn('ec2:ModifyVolume', tf)
 
+    def test_enabled_handler_sends_scoped_report_without_event_or_arn(self):
+        optimizer = Optimizer()
+        sent = []
+        class SNS:
+            def publish(self, **kwargs):
+                sent.append(kwargs)
+                return {'MessageId': 'fake'}
+        class Boto:
+            def client(self, name, region_name):
+                self_region = region_name
+                if self_region != 'us-east-2': raise ValueError('wrong region')
+                if name == 'sts': return SimpleNamespace(get_caller_identity=lambda: {'Account': ACCOUNT})
+                if name == 'compute-optimizer': return optimizer
+                if name == 'sns': return SNS()
+                return object()
+        env = {'EXPECTED_ACCOUNT_ID': ACCOUNT, 'NOTIFICATION_TOPIC_ARN': f'arn:aws:sns:us-east-2:{ACCOUNT}:test',
+               'OPTIMIZER_ENABLED': 'true', 'OPTIMIZER_PROJECT_TAG': 'elastiflix-staging'}
+        with patch.dict(os.environ, env, clear=True), patch.dict(sys.modules, {'boto3': Boto()}), patch.object(h, 'inventory', return_value={'eks_clusters': 0}):
+            result = h.lambda_handler({'private': 'must-not-appear'}, None)
+        self.assertEqual(result['status'], 'sent')
+        self.assertEqual(len(sent), 1)
+        message = sent[0]['Message']
+        self.assertIn('Overprovisioned', message)
+        self.assertIn('Underprovisioned', message)
+        self.assertIn('NotOptimized', message)
+        self.assertNotIn('arn:aws', message)
+        self.assertNotIn('must-not-appear', message)
+
+    def test_failed_sns_publish_raises_sanitized_alarm_error(self):
+        class Boto:
+            def client(self, name, region_name):
+                if name == 'sts': return SimpleNamespace(get_caller_identity=lambda: {'Account': ACCOUNT})
+                if name == 'sns': return SimpleNamespace(publish=lambda **kw: (_ for _ in ()).throw(ValueError('private-email')))
+                return object()
+        env = {'EXPECTED_ACCOUNT_ID': ACCOUNT, 'NOTIFICATION_TOPIC_ARN': f'arn:aws:sns:us-east-2:{ACCOUNT}:test'}
+        with patch.dict(os.environ, env, clear=True), patch.dict(sys.modules, {'boto3': Boto()}), patch.object(h, 'inventory', return_value={}):
+            with self.assertRaisesRegex(RuntimeError, 'Cost inventory failed') as caught:
+                h.lambda_handler({}, None)
+        self.assertNotIn('private-email', str(caught.exception))
+
     def test_handler_does_not_send_partial_on_optimizer_error(self):
         class Boto:
             def client(self, name, region_name):

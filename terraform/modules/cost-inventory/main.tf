@@ -47,6 +47,25 @@ data "aws_iam_policy_document" "inventory" {
       }
     }
   }
+  # Optional identity-side permission for the reviewed SNS topic's KMS key.
+  # This does not configure the key policy or grant CloudWatch alarm access.
+  dynamic "statement" {
+    for_each = var.notification_kms_key_arn == "" ? [] : [1]
+    content {
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      resources = [var.notification_kms_key_arn]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["sns.us-east-2.amazonaws.com"]
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:aws:sns:topicArn"
+        values   = [var.notification_topic_arn]
+      }
+    }
+  }
   statement {
     actions   = ["sns:Publish"]
     resources = [var.notification_topic_arn]
@@ -90,6 +109,10 @@ resource "aws_lambda_function" "inventory" {
     precondition {
       condition     = !var.enable_optimizer || var.optimizer_project_tag != ""
       error_message = "Compute Optimizer requires a reviewed, exact Project tag value."
+    }
+    precondition {
+      condition     = var.notification_kms_key_arn == "" || startswith(var.notification_kms_key_arn, "arn:aws:kms:us-east-2:${var.expected_account_id}:key/")
+      error_message = "The SNS KMS key must be a key ARN in the expected Ohio account."
     }
     precondition {
       condition     = startswith(var.notification_topic_arn, "arn:aws:sns:us-east-2:${var.expected_account_id}:")

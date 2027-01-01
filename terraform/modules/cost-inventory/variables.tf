@@ -47,3 +47,14 @@ variable "optimizer_project_tag" {
     error_message = "optimizer_project_tag must be empty or 1-64 letters, numbers, underscores, periods or hyphens."
   }
 }
+
+variable "notification_kms_key_arn" {
+  description = "Optional KMS key ARN for the SNS topic; verify key policy and alarm delivery separately."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.notification_kms_key_arn == "" || can(regex("^arn:aws:kms:us-east-2:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$", var.notification_kms_key_arn))
+    error_message = "notification_kms_key_arn must be empty or an Ohio KMS key ARN, not an alias."
+  }
+}

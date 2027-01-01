@@ -177,7 +177,9 @@ async function initializeEventDelivery() {
   }
   try {
     const {S3Client, PutObjectCommand, HeadObjectCommand} = await import("@aws-sdk/client-s3");
-    const client = new S3Client({region: "us-east-2", maxAttempts: 2});
+    // Ignore inherited endpoint overrides for the real archive client, as the
+    // replay client does. Region and bucket-owner guards remain necessary.
+    const client = new S3Client({region: "us-east-2", maxAttempts: 2, ignoreConfiguredEndpointUrls: true});
     const store = createS3EventArchiveStore({client, PutObjectCommand, HeadObjectCommand, bucket, kmsKeyId, expectedBucketOwner});
     archiveRuntime = createEventArchiveRuntime({store});
     archiveRuntime.start();

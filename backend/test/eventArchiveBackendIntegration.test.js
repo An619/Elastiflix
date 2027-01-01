@@ -17,7 +17,11 @@ const queueRechecked = new Promise(resolve => {rechecked = resolve;});
 const reconfirmed = new Promise(resolve => {republished = resolve;});
 class PutObjectCommand {constructor(input) {this.input = input;}}
 class HeadObjectCommand {constructor(input) {this.input = input;}}
-class S3Client {async send(command) {operations.push(["archive", command]); return {};}}
+let s3Options;
+class S3Client {
+  constructor(options) {s3Options = options;}
+  async send(command) {operations.push(["archive", command]); return {};}
+}
 mock.module("@aws-sdk/client-s3", {namedExports: {S3Client, PutObjectCommand, HeadObjectCommand}});
 class Channel extends EventEmitter {
   constructor(number) {super(); this.number = number;}
@@ -39,6 +43,7 @@ mock.module("../src/SearchConnector.js", {defaultExport: {onSearch: async () => 
 test("opt-in search remains public and archives before a confirmed versioned publish", {timeout: 20000}, async () => {
   const {app} = await import("../src/Backend.js");
   await queueChecked; await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(s3Options, {region: "us-east-2", maxAttempts: 2, ignoreConfiguredEndpointUrls: true});
   const response = await request(app).post("/api/search").send({state: {searchTerm: "synthetic-private-term"}, queryConfig:{}});
   assert.equal(response.status, 200);
   await confirmed; await new Promise(resolve => setImmediate(resolve));

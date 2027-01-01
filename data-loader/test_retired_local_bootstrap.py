@@ -26,4 +26,20 @@ class RetiredBootstrapTests(unittest.TestCase):
             self.assertIn('AWS only', result.stderr)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_legacy_eks_bootstrap_fails_before_external_actions(self):
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('bash is unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            env = {'PATH': directory, 'AWS_REGION': 'us-east-2',
+                   'EKS_CLUSTER_NAME': 'must-not-be-contacted'}
+            if 'SystemRoot' in os.environ:
+                env['SystemRoot'] = os.environ['SystemRoot']
+            result = subprocess.run([bash, str(ROOT / 'scripts/bootstrap-eks.sh')],
+                                    cwd=directory, env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('legacy EKS bootstrap is disabled', result.stderr)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
 if __name__ == '__main__': unittest.main()

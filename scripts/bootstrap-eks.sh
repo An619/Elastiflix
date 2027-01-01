@@ -22,6 +22,13 @@
 # Re-runnable: every helm install is `upgrade --install` and every kubectl
 # apply is idempotent.
 
+# Safety gate: the legacy procedure below installs infrastructure and syncs
+# manifests that have not been reviewed for the isolated AWS staging design.
+# It is retained for historical review only. There is deliberately no override.
+printf '%s\n' 'ERROR: legacy EKS bootstrap is disabled; it is not approved for staging or production.' >&2
+printf '%s\n' 'See docs/production-readiness-tracker.md for the open deployment gates.' >&2
+exit 2
+
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

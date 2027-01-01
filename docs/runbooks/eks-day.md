@@ -1,3 +1,5 @@
+> **Historical runbook — do not execute.** The legacy EKS bootstrap is disabled: it installs and syncs components not approved for the current isolated staging design and can create billable resources. This document is not an AWS deployment procedure. See [production-readiness tracker](../production-readiness-tracker.md).
+
 # EKS day — build, prove, tear down
 
 > **Safety notice:** This historical demo runbook is not a current deployment, spending or teardown approval. Preserve the existing Terraform state bucket and all required data. Review the [Phase 0 baseline](../production-phase-0-operational-baseline.md) and obtain explicit approval before any mutating AWS, Kubernetes or Terraform action.

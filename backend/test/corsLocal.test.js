@@ -21,6 +21,17 @@ describe("Backend in LOCAL mode", () => {
     assert.equal(res.headers["access-control-allow-origin"], "http://example.local:3000");
   });
 
+  it("sets security and no-store headers before CORS terminates preflight", async () => {
+    const res = await request(app).options("/api/search")
+      .set("Origin", "http://localhost:3000")
+      .set("Access-Control-Request-Method", "POST");
+    assert.equal(res.status, 204);
+    assert.equal(res.headers["access-control-allow-origin"], "http://localhost:3000");
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.equal(res.headers["x-content-type-options"], "nosniff");
+    assert.equal(res.headers["x-powered-by"], undefined);
+  });
+
   it("allows the generic localhost dev origin too", async () => {
     const res = await request(app).get("/healthz").set("Origin", "http://localhost:3000");
     assert.equal(res.headers["access-control-allow-origin"], "http://localhost:3000");

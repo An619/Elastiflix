@@ -23,6 +23,16 @@ import { createClient } from "redis";
 import amqp from "amqplib";
 
 const app = express();
+// API defenses apply to success, errors and preflights; browser-facing ingress
+// must separately configure HTTPS, HSTS and an application-appropriate CSP.
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("X-Frame-Options", "DENY");
+  res.set("Referrer-Policy", "no-referrer");
+  if (req.path === "/api" || req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
+  next();
+});
 if (localCorsEnabled(process.env.LOCAL)) {
   const publicHost = process.env.PUBLIC_HOST || "localhost";
   app.use(

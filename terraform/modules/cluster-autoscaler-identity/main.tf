@@ -1,4 +1,4 @@
-# Unwired candidate: do not use with an existing role or cluster without a plan.
+# Optional candidate: do not use with an existing role or cluster without a plan.
 # This role permits node termination on matching ASGs; it is not read-only.
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}

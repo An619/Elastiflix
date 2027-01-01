@@ -1,4 +1,4 @@
-# Cluster Autoscaler identity — unwired candidate
+# Cluster Autoscaler identity — optional candidate
 
 This module creates a new IRSA role and policy only if a separately reviewed caller enables and applies it. **It can authorize node termination and scaling** on Auto Scaling groups carrying both exact Cluster Autoscaler tags and values; it is not read-only. It creates no service account, controller, node group, OIDC provider or tag, and it must not be attached to an existing role or used with production by implication. The caller must use isolated state and a reviewed expected Ohio account, actual cluster name and exact OIDC issuer/provider. The role trusts only `kube-system/cluster-autoscaler` with the STS audience.
 

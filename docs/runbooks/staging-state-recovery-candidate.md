@@ -10,6 +10,8 @@
 
 ## Candidate operational sequence to implement and test
 
+The first state creation has no prior object to back up. Before it, verify a documented empty-state baseline; any initial apply can partially succeed and must produce state that is protected and copied before subsequent changes. A failure before a recoverable state object exists needs separate resource reconciliation; a backup cannot retroactively guarantee zero loss.
+
 1. Before any infrastructure change, take the established lock or otherwise ensure no concurrent Terraform state mutation; capture the exact source S3 object **version ID**. S3 versioning and lock behavior must be verified; no lock-file deletion outside documented recovery. A backup of the lock object is not a state backup.
 2. With the dedicated backup identity, copy that specific version to a unique recovery key; never overwrite an existing backup intentionally. Verify target bucket ownership, target version and byte-for-byte integrity without disclosing state. Calculate digests in memory with strict size bounds and controlled error handling; do not assume ETag is a SHA-256 digest. Record only nonsecret identifiers, source/target version IDs and verification results in an access-controlled operational record. A digest is an integrity check, not protection from a malicious administrator.
 3. Repeat and verify after every state-changing operation, after the lock is released and before further changes. This has an interval between state change and backup; a failed or delayed backup means the latest state is at risk. Stop subsequent operations, alert the owner and preserve both buckets. Do not silently retry ambiguous writes or delete old versions.

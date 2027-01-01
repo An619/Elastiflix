@@ -1,5 +1,6 @@
 """Isolated orchestration tests: no commands, AWS or Terraform are executed."""
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import unittest
@@ -12,6 +13,14 @@ spec.loader.exec_module(batch)
 
 
 class BatchTests(unittest.TestCase):
+    def setUp(self):
+        # The runner deliberately prints failed and skipped fake checks. Keep
+        # those fixtures out of real batch output to avoid false summaries.
+        for stream in ('stdout', 'stderr'):
+            patcher = patch.object(batch.sys, stream, new=io.StringIO())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_execute_handles_failure_timeout_and_os_error(self):
         with patch.object(batch.subprocess, 'run', return_value=subprocess.CompletedProcess(['x'], 0)):
             self.assertTrue(batch.execute('x', ['x'], ROOT, 1))

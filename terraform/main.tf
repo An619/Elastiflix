@@ -52,7 +52,7 @@ module "bastion" {
 
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "20.8.4" # Pinned version
+  version = "21.31.0" # Pinned version
 
   cluster_name    = "${var.cluster_name}-eks"
   cluster_version = var.cluster_version

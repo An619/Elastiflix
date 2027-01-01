@@ -67,7 +67,7 @@ def main():
                 raise RuntimeError("Synthetic AMQPS client failed or timed out.") from None
             if result.returncode: raise RuntimeError("Synthetic AMQPS test failed; raw errors and credentials suppressed.")
             print(result.stdout.strip(),flush=True)
-            print("LIMITS: synthetic single-node broker only; no client certificates, backend S3, Kubernetes, AWS or retention proof.",flush=True)
+            print("LIMITS: single-node broker, in-memory fake S3 and ES only; no client certificates, real S3/ES, Kubernetes, AWS or retention proof.",flush=True)
     finally:
         failures=[]
         for cid,name in ((broker,"broker"),(certgen,"cert")):

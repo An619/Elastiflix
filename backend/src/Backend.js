@@ -426,14 +426,11 @@ const cachedSearch = async (req, res, next) => {
         void cacheOperation(() => redisClient.setEx(cacheKey, 300, JSON.stringify(body)));
       }
 
-      if (Array.isArray(body.results)) {
-        if (eventMode !== "legacy") {
-          try {
-            const message = Buffer.from(JSON.stringify({ eventId: crypto.randomUUID(), schemaVersion: 1, count: body.results.length, timestamp: new Date().toISOString() }));
-            if (eventMode === "archive" && archiveRuntime?.enqueue(message)?.accepted === true) metrics.archiveEventAccepted += 1;
-            else metrics.archiveEventRejected += 1;
-          } catch { metrics.archiveEventRejected += 1; }
-        } else if (!rabbitChannel) {
+      // Legacy publishing intentionally retains its original cache-miss-only
+      // behavior. The opt-in archive path is handled once for all search routes
+      // by archiveSearchEvent, including cache hits.
+      if (Array.isArray(body.results) && eventMode === "legacy") {
+        if (!rabbitChannel) {
           metrics.legacyEventUnavailable += 1;
         } else {
           metrics.legacyEventAttempts += 1;
@@ -454,13 +451,35 @@ const cachedSearch = async (req, res, next) => {
   next();
 };
 
+// Record one term-free event for each successful, nonempty search response in
+// archive mode, regardless of cache hit or selected search connector. Do not
+// record autocomplete, invalid requests, failures or empty initial page loads.
+// The in-memory enqueue is bounded and never awaited on the response path;
+// accepted is not a durability guarantee and does not imply client receipt.
+function archiveSearchEvent(req, res, next) {
+  if (eventMode === "legacy" || !req.body?.state?.searchTerm) return next();
+  const originalJson = res.json.bind(res);
+  res.json = body => {
+    if (res.statusCode >= 200 && res.statusCode < 300 && Array.isArray(body?.results)) {
+      try {
+        const message = Buffer.from(JSON.stringify({eventId: crypto.randomUUID(), schemaVersion: 1,
+          count: body.results.length, timestamp: new Date().toISOString()}));
+        if (eventMode === "archive" && archiveRuntime?.enqueue(message)?.accepted === true) metrics.archiveEventAccepted += 1;
+        else metrics.archiveEventRejected += 1;
+      } catch { metrics.archiveEventRejected += 1; }
+    }
+    return originalJson(body);
+  };
+  next();
+}
+
 // Shared per-process cap covers actual connector work across all five modes.
 // Cache hits bypass the cap; client disconnect does not release active work.
 const admitSearch = createSearchAdmission(16);
-app.post("/api/search", validateSearchRequest(), cachedSearch, admitSearch(logged("lexical", (s, q) => SearchConnector.onSearch(s, q))));
-app.post("/api/rerank/search", validateSearchRequest(), admitSearch(logged("rerank", (s, q) => RerankConnector.onSearch(s, q))));
-app.post("/api/semantic/search", validateSearchRequest(), admitSearch(logged("semantic", (s, q) => SemanticConnector.onSearch(s, q))));
-app.post("/api/hybrid/search", validateSearchRequest(), admitSearch(logged("hybrid", (s, q) => HybridConnector.onSearch(s, q))));
+app.post("/api/search", validateSearchRequest(), archiveSearchEvent, cachedSearch, admitSearch(logged("lexical", (s, q) => SearchConnector.onSearch(s, q))));
+app.post("/api/rerank/search", validateSearchRequest(), archiveSearchEvent, admitSearch(logged("rerank", (s, q) => RerankConnector.onSearch(s, q))));
+app.post("/api/semantic/search", validateSearchRequest(), archiveSearchEvent, admitSearch(logged("semantic", (s, q) => SemanticConnector.onSearch(s, q))));
+app.post("/api/hybrid/search", validateSearchRequest(), archiveSearchEvent, admitSearch(logged("hybrid", (s, q) => HybridConnector.onSearch(s, q))));
 
 app.post("/api/autocomplete", validateSearchRequest(true), admitSearch(async (req, res) => {
   const { state = {}, queryConfig = {} } = req.body ?? {};

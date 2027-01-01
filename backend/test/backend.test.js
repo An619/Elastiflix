@@ -90,6 +90,21 @@ describe("Backend API", () => {
     assert.doesNotMatch(res.text, /private-id|private-query|private-page/);
   });
 
+  it("counts case-insensitive routes and parser failures without recording raw paths", async () => {
+    const before = await request(app).get("/metrics");
+    const metric = (text, name) => Number(text.match(new RegExp(`^${name} (\\d+)$`, "m"))[1]);
+    const beforeSearch = metric(before.text, "elastiflix_search_requests_total");
+    const beforeRequests = metric(before.text, "elastiflix_http_requests_total");
+    const bad = await request(app).post("/API/SEARCH/").set("Content-Type", "application/json").send('{"private":');
+    assert.equal(bad.status, 400);
+    const scrape = await request(app).get("/MeTrIcS/");
+    assert.equal(scrape.status, 200);
+    assert.equal(metric(scrape.text, "elastiflix_search_requests_total"), beforeSearch + 1);
+    assert.equal(metric(scrape.text, "elastiflix_http_requests_total"), beforeRequests + 1);
+    assert.match(scrape.text, /elastiflix_http_responses_total\{route="\/api\/search",status_class="4xx"\} [1-9]/);
+    assert.doesNotMatch(scrape.text, /private|API\/SEARCH/);
+  });
+
   it("counts exactly one error per failed request (no double counting)", async () => {
     const errorCount = async () => {
       const res = await request(app).get("/metrics");

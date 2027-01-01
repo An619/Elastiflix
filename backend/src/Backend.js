@@ -48,16 +48,6 @@ if (localCorsEnabled(process.env.LOCAL)) {
     })
   );
 }
-// Reject oversized or malformed JSON with a fixed response; never echo input.
-app.use(express.json({ limit: "32kb" }));
-app.use((error, req, res, next) => {
-  if (error?.type === "entity.too.large") return res.status(413).json({ error: "request_too_large" });
-  if (error?.type === "entity.parse.failed") return res.status(400).json({ error: "invalid_json" });
-  if (["charset.unsupported", "encoding.unsupported"].includes(error?.type)) return res.status(415).json({ error: "unsupported_encoding" });
-  if (["request.aborted", "request.size.invalid"].includes(error?.type)) return res.status(400).json({ error: "invalid_request" });
-  next(error);
-});
-
 // --- URL helpers: passwords come from mounted Secret files, not env vars ---
 function redisUrl(readSecretFile) {
   if (process.env.REDIS_URL) return process.env.REDIS_URL;
@@ -257,6 +247,13 @@ function metricsRoute(path) {
   return path.startsWith("/api/") ? "/api/other" : "/other";
 }
 
+// Match Express's default case-insensitive, optional trailing-slash routing.
+// Keep raw paths and query strings out of labels.
+function canonicalMetricPath(path) {
+  const lower = path.toLowerCase();
+  return lower.length > 1 && lower.endsWith("/") ? lower.slice(0, -1) : lower;
+}
+
 function escapeLabel(value) {
   return String(value).replaceAll("\\", "\\\\").replaceAll("\n", "\\n").replaceAll('"', '\\"');
 }
@@ -264,11 +261,12 @@ function escapeLabel(value) {
 app.use((req, res, next) => {
   // Scrapes must not inflate application counters or feed back into the rate
   // calculations used by the SLO rules.
-  if (req.path === "/metrics") return next();
+  const path = canonicalMetricPath(req.path);
+  if (path === "/metrics") return next();
   metrics.requestsTotal += 1;
-  if (req.path.startsWith("/api/")) metrics.searchRequests += 1;
+  if (path.startsWith("/api/")) metrics.searchRequests += 1;
 
-  const route = metricsRoute(req.path);
+  const route = metricsRoute(path);
   const startedAt = process.hrtime.bigint();
   res.once("finish", () => {
     const statusClass = `${Math.floor(res.statusCode / 100)}xx`;
@@ -290,6 +288,16 @@ app.use((req, res, next) => {
     requestDurations.set(route, duration);
   });
   next();
+});
+
+// Reject oversized or malformed JSON with a fixed response; never echo input.
+app.use(express.json({ limit: "32kb" }));
+app.use((error, req, res, next) => {
+  if (error?.type === "entity.too.large") return res.status(413).json({ error: "request_too_large" });
+  if (error?.type === "entity.parse.failed") return res.status(400).json({ error: "invalid_json" });
+  if (["charset.unsupported", "encoding.unsupported"].includes(error?.type)) return res.status(415).json({ error: "unsupported_encoding" });
+  if (["request.aborted", "request.size.invalid"].includes(error?.type)) return res.status(400).json({ error: "invalid_request" });
+  next(error);
 });
 
 function renderMetrics() {

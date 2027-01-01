@@ -62,7 +62,11 @@ def main():
         ('Backend tests', [npm, 'test'], ROOT / 'backend', 600),
         ('Frontend tests', [npm, 'test'], ROOT / 'frontend', 600),
         ('Frontend build', [npm, 'run', 'build'], ROOT / 'frontend', 600),
-        ('Python suite', [sys.executable, '-m', 'unittest', 'discover', '-p', 'test*.py'], ROOT / 'data-loader', 600),
+        # The verifier harness starts many Git Bash subprocesses; native Windows
+        # can take substantially longer than POSIX. Verbose mode shows the
+        # current test so a slow test is not mistaken for a silent hang.
+        ('Python suite', [sys.executable, '-m', 'unittest', 'discover', '-v', '-p', 'test*.py'],
+         ROOT / 'data-loader', 1800 if sys.platform == 'win32' else 600),
         ('Security lab generated files', [sys.executable, str(ROOT / 'scripts/generate-security-lab-configmaps.py'), '--check'], ROOT, 60),
         ('Security staging generated files', [sys.executable, str(ROOT / 'scripts/generate-security-staging.py'), '--check'], ROOT, 60),
     ]

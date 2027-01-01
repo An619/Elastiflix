@@ -10,6 +10,20 @@ variable "cluster_name" {
   default     = "elastiflix"
 }
 
+# Preserve the existing default for already-managed deployments. A staging
+# deployment MUST explicitly select its own reviewed prefix before planning;
+# changing this on a live deployment changes its IAM policy.
+variable "eso_secret_prefix" {
+  description = "Secrets Manager path prefix ESO can read, without trailing slash. Choose a separate staging prefix; changing it changes IAM permissions."
+  type        = string
+  default     = "elastiflix"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_+=.@-]+(/[A-Za-z0-9_+=.@-]+)*$", var.eso_secret_prefix))
+    error_message = "eso_secret_prefix must be a non-empty Secrets Manager path without wildcards or a trailing slash."
+  }
+}
+
 variable "environment" {
   description = "Deployment environment; dev uses a single NAT gateway, production one per AZ."
   type        = string

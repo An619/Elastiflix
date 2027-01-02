@@ -1,0 +1,31 @@
+# Synthetic staging candidate ONLY. Not included in Argo CD or a kustomization.
+# Requires separately reviewed kube-state-metrics, Prometheus and alert routing.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: secure-staging-event-worker-alerts
+  namespace: elastiflix-secure-staging
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: secure-staging-event-worker-candidate
+      rules:
+        - alert: SecureStagingEventWorkerJobFailed
+          expr: sum by (namespace, job_name) (kube_job_status_failed{namespace="elastiflix-secure-staging",job_name=~"event-(consumer|replay)"}) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Synthetic event worker job has a failed pod"
+            description: "Inspect the isolated event job and preserve evidence; do not automatically retry or delete messages."
+            runbook: "docs/runbooks/event-worker-failure.md"
+        - alert: SecureStagingEventWorkerJobCompleted
+          expr: sum by (namespace, job_name) (kube_job_status_succeeded{namespace="elastiflix-secure-staging",job_name=~"event-(consumer|replay)"}) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Synthetic event worker job exited successfully"
+            description: "An always-running candidate job has exited; check whether its stop was intentional before replacing it."
+            runbook: "docs/runbooks/event-worker-failure.md"

@@ -1,0 +1,5 @@
+# Synthetic event-worker alerts — candidate only
+
+This file is not referenced by a kustomization or Argo CD and must not be applied to an existing namespace or cluster. It targets only the two exact synthetic staging Job names. It requires separately installed and correctly configured kube-state-metrics, a Prometheus instance selecting this namespace/rule, and a tested notification route. None has been verified here. Failed Pods and successful Job completion each raise a distinct alert after one minute; operators must silence or otherwise manage an intentional shutdown. No alert is evidence of event loss or successful recovery.
+
+These rules **do not detect** a missing Job, a suspended Job, a Pending or stuck Pod, missing/stale kube-state-metrics, missing Prometheus, a failed notification route, or a Job using another name. A Job can overlap another worker under certain failures. A future demo-window-aware independent monitor and tested absence/stall alerts are required. See the [candidate response runbook](../../docs/runbooks/event-worker-failure.md). Do not enable the worker Jobs or treat these rules as a deployment or cost approval.

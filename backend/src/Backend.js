@@ -20,6 +20,7 @@ import { eventArchiveBrokerTLS } from "./eventArchiveBrokerTLS.js";
 import { localCorsEnabled } from "./localCors.js";
 import { elasticsearchConnectorOptions } from "./elasticsearchConnectorOptions.js";
 import { createSearchReadiness } from "./searchReadiness.js";
+import { createBoundedShutdown } from "./boundedShutdown.js";
 
 import { createClient } from "redis";
 import amqp from "amqplib";
@@ -114,6 +115,7 @@ let rabbitConnection = null;
 const eventMode = process.env.SEARCH_EVENT_MODE || "legacy";
 let archiveRuntime = null;
 let archiveSupervisor = null;
+let shutdownStarted = false;
 async function connectRabbitMQ() {
   const url = rabbitmqUrl();
   if (!url) {
@@ -123,6 +125,11 @@ async function connectRabbitMQ() {
   let connection = null, channel = null;
   try {
     connection = await amqp.connect(url);
+    if (shutdownStarted) {
+      connection?.on?.("error", () => {});
+      try { void connection?.close?.()?.catch(() => {}); } catch { /* best effort */ }
+      return;
+    }
     rabbitConnection = connection;
     let healthy = true;
     connection.on("error", () => {
@@ -147,6 +154,7 @@ async function connectRabbitMQ() {
       log.error({ event: "rabbitmq_channel_closed" });
       if (rabbitChannel === channel) rabbitChannel = null;
     });
+    if (shutdownStarted) throw new Error("shutdown in progress");
     await channel.assertQueue("search_events", {
       durable: true,
       arguments: {
@@ -155,6 +163,7 @@ async function connectRabbitMQ() {
         "x-overflow": "drop-head",
       },
     });
+    if (shutdownStarted) throw new Error("shutdown in progress");
     if (healthy) rabbitChannel = channel;
     if (healthy) log.info({ event: "rabbitmq_connected" });
   } catch {
@@ -167,6 +176,7 @@ async function connectRabbitMQ() {
 // mode requires explicit configuration and must not be enabled until its
 // separate resources, IAM, replay, deduplication and costs have been approved.
 async function initializeEventDelivery() {
+  if (shutdownStarted) return;
   if (eventMode === "legacy") return connectRabbitMQ();
   if (eventMode !== "archive") {
     log.error({event: "event_mode_invalid", error: "configuration_invalid"});
@@ -182,6 +192,7 @@ async function initializeEventDelivery() {
   }
   try {
     const {S3Client, PutObjectCommand, HeadObjectCommand} = await import("@aws-sdk/client-s3");
+    if (shutdownStarted) return;
     // Region, endpoint override handling, and request timeout settings are
     // shared with replay. Bucket-owner and effective IAM checks remain needed.
     const client = new S3Client(archiveS3ClientOptions());
@@ -565,7 +576,7 @@ if (isMain) {
 }
 
 // --- GRACEFUL SHUTDOWN ---
-async function shutdown(signal) {
+async function drainForShutdown(signal) {
   log.info({ event: "shutdown", signal, message: "Shutting down gracefully" });
   if (server) {
     await new Promise((resolve) => server.close(resolve));
@@ -588,7 +599,21 @@ async function shutdown(signal) {
   try {
     if (rabbitConnection) await rabbitConnection.close();
   } catch { /* already closed */ }
-  process.exit(0);
+}
+// Bound the complete shutdown, including HTTP, archive drain and dependency
+// closes. A forced exit may lose unarchived events or interrupt a search.
+const shutdownCoordinator = createBoundedShutdown({
+  drain: drainForShutdown,
+  force: () => {
+    log.error({event: "shutdown_deadline_exceeded", error: "shutdown_timeout"});
+    try {server?.closeAllConnections?.();} catch { /* best effort */ }
+  },
+  finish: code => process.exit(code),
+  timeoutMs: 15000,
+});
+function shutdown(signal) {
+  shutdownStarted = true;
+  shutdownCoordinator.begin(signal);
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));

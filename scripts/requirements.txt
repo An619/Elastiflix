@@ -5,7 +5,7 @@
 # file; these pins are the single source of truth.
 #
 # scripts/validate-observability.py imports yaml and, for PromQL validation,
-# promql_parser. The other gate scripts are stdlib-only.
+# promql_parser. The synthetic staging schema gate uses kubernetes-validate.
 #
 # Usage:
 #   python -m venv .venv
@@ -13,3 +13,4 @@
 #   .venv/bin/python scripts/validate-observability.py
 PyYAML==6.0.4
 promql-parser==0.12.0
+kubernetes-validate==1.36.0

@@ -57,7 +57,7 @@ def main():
         missing.append('npm')
     if not terraform and not args.skip_terraform:
         missing.append('terraform')
-    for module in ('yaml', 'promql_parser'):
+    for module in ('yaml', 'promql_parser', 'kubernetes_validate'):
         if importlib.util.find_spec(module) is None:
             missing.append(module)
     for app in ('backend', 'frontend'):
@@ -82,6 +82,7 @@ def main():
          ROOT / 'data-loader', 1800 if sys.platform == 'win32' else 600),
         ('Security lab generated files', [sys.executable, str(ROOT / 'scripts/generate-security-lab-configmaps.py'), '--check'], ROOT, 60),
         ('Security staging generated files', [sys.executable, str(ROOT / 'scripts/generate-security-staging.py'), '--check'], ROOT, 60),
+        ('Synthetic staging Kubernetes schemas', [sys.executable, str(ROOT / 'scripts/validate-staging-schemas.py')], ROOT, 120),
     ]
     for label, command, cwd, timeout in checks:
         results.append((label, execute(label, command, cwd, timeout)))

@@ -60,7 +60,7 @@ class BatchTests(unittest.TestCase):
              patch.object(batch, 'execute', return_value=True) as execute, \
              patch.object(batch.sys, 'argv', ['batch', '--skip-terraform']):
             self.assertEqual(batch.main(), 1)
-        self.assertEqual(execute.call_count, 6)
+        self.assertEqual(execute.call_count, 7)
         self.assertFalse(any('terraform' in str(call).lower() for call in execute.call_args_list))
 
     def test_full_run_covers_all_disposable_terraform_candidates(self):

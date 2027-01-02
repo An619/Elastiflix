@@ -80,7 +80,7 @@ jobs:
 
             # --- Observability: rules and dashboards are otherwise only
             # --- exercised by whoever is on call.
-            - name: Validate Prometheus rules and Grafana dashboards
+            - name: Validate observability and synthetic staging schemas
               run: |
                   python3 -m venv /tmp/observability-venv
                   /tmp/observability-venv/bin/pip install --quiet \
@@ -88,6 +88,7 @@ jobs:
                     -r scripts/requirements.txt
                   /tmp/observability-venv/bin/python -m unittest data-loader/test_validate_observability.py
                   /tmp/observability-venv/bin/python scripts/validate-observability.py
+                  /tmp/observability-venv/bin/python scripts/validate-staging-schemas.py
 
             # --- Infrastructure checks ---
             - name: Setup Terraform

@@ -10,6 +10,7 @@ import { log, logged } from "./logger.js";
 import { secretValue } from "./secretValue.js";
 import { validateSearchRequest } from "./searchRequestValidation.js";
 import { createSearchAdmission } from "./searchAdmission.js";
+import { createSearchRateLimit, searchRateLimitConfig } from "./searchRateLimit.js";
 import { createOptionalDependencyGate } from "./optionalDependencyGate.js";
 import { createEventArchiveRuntime, drainEventArchiveRuntime } from "./eventArchiveRuntime.js";
 import { createS3EventArchiveStore } from "./s3EventArchiveStore.js";
@@ -23,6 +24,9 @@ import { createSearchReadiness } from "./searchReadiness.js";
 import { createClient } from "redis";
 import amqp from "amqplib";
 
+// Validate the optional limit before starting any dependency connection.
+const rateLimitOptions = searchRateLimitConfig();
+const takeSearchToken = rateLimitOptions ? createSearchRateLimit(rateLimitOptions) : null;
 const app = express();
 // API defenses apply to success, errors and preflights; browser-facing ingress
 // must separately configure HTTPS, HSTS and an application-appropriate CSP.
@@ -225,7 +229,7 @@ const cacheReady = () => redisClient?.isReady === true;
 // allowlist and everything else collapses to /api/other or /other. Raw paths,
 // query strings, and user input never become label values.
 const metrics = {
-  requestsTotal: 0, searchRequests: 0, cacheHits: 0, errors: 0, redisUp: 0,
+  requestsTotal: 0, searchRequests: 0, cacheHits: 0, errors: 0, redisUp: 0, searchRateLimited: 0,
   // Legacy cache-miss-only, best-effort publication. These are not delivery
   // confirmations or counts of all searches; the queue can still drop events.
   legacyEventAttempts: 0, legacyEventUnavailable: 0, legacyEventErrors: 0, legacyEventBackpressure: 0,
@@ -293,6 +297,19 @@ app.use((req, res, next) => {
   next();
 });
 
+// A single process-wide budget protects the search handlers before JSON parse.
+// It is opt-in, does not trust proxy headers and cannot distinguish visitors.
+// Health/metrics and non-search routes are deliberately outside this budget.
+const RATE_LIMITED_ROUTES = new Set(["/api/search", "/api/rerank/search", "/api/semantic/search", "/api/hybrid/search", "/api/autocomplete"]);
+app.use((req, res, next) => {
+  if (!takeSearchToken || req.method !== "POST" || !RATE_LIMITED_ROUTES.has(canonicalMetricPath(req.path))) return next();
+  const token = takeSearchToken();
+  if (token.allowed) return next();
+  metrics.searchRateLimited += 1;
+  res.set("Retry-After", String(token.retryAfter));
+  return res.status(429).json({error:"search_rate_limited"});
+});
+
 // Reject oversized or malformed JSON with a fixed response; never echo input.
 app.use(express.json({ limit: "32kb" }));
 app.use((error, req, res, next) => {
@@ -356,6 +373,9 @@ function renderMetrics() {
     "# HELP elastiflix_search_requests_total Total search API requests",
     "# TYPE elastiflix_search_requests_total counter",
     `elastiflix_search_requests_total ${metrics.searchRequests}`,
+    "# HELP elastiflix_search_rate_limited_total Search requests rejected by the optional per-process aggregate rate limit",
+    "# TYPE elastiflix_search_rate_limited_total counter",
+    `elastiflix_search_rate_limited_total ${metrics.searchRateLimited}`,
     "# HELP elastiflix_cache_hits_total Cache hits",
     "# TYPE elastiflix_cache_hits_total counter",
     `elastiflix_cache_hits_total ${metrics.cacheHits}`,

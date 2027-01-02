@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { GetObjectCommand, PutObjectCommand, HeadObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { archiveDelivery } from "../src/eventArchiveContract.js";
@@ -29,7 +30,12 @@ function fakeS3() {
     if (command instanceof GetObjectCommand || command instanceof HeadObjectCommand) {
       const value=objects.get(x.Key);
       if (!value) throw Object.assign(new Error("not found"),{name:"NoSuchKey"});
-      return command instanceof HeadObjectCommand ? {Metadata:value.metadata} : {Body:Readable.from([value.body]),ContentLength:value.body.length};
+      if (command instanceof HeadObjectCommand) {
+        assert.equal(x.ChecksumMode, "ENABLED");
+        return {Metadata:value.metadata,ContentLength:value.body.length,
+          ChecksumSHA256:createHash("sha256").update(value.body).digest("base64"),ChecksumType:"FULL_OBJECT"};
+      }
+      return {Body:Readable.from([value.body]),ContentLength:value.body.length};
     }
     assert.ok(command instanceof PutObjectCommand);
     assert.equal(x.IfNoneMatch,"*"); assert.equal(x.ServerSideEncryption,"aws:kms");

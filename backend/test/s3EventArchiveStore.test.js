@@ -23,7 +23,12 @@ function fakeS3() {
         objects.set(command.input.Key, { body: Buffer.from(command.input.Body), sha256: command.input.Metadata.sha256 });
         return {};
       }
-      if (command instanceof HeadObjectCommand && objects.has(command.input.Key)) return { Metadata: { sha256: objects.get(command.input.Key).sha256 } };
+      if (command instanceof HeadObjectCommand && objects.has(command.input.Key)) {
+        assert.equal(command.input.ChecksumMode, "ENABLED");
+        const object = objects.get(command.input.Key);
+        return { Metadata: { sha256: object.sha256 }, ContentLength: object.body.length,
+          ChecksumSHA256: createHash("sha256").update(object.body).digest("base64"), ChecksumType: "FULL_OBJECT" };
+      }
       throw new Error("missing object");
     },
   };
@@ -62,8 +67,35 @@ test("conditional duplicate with mismatched metadata never acknowledges", async 
   await archiveDelivery({ body: event, store: adapter, acknowledge: async () => {} });
   [...client.objects.values()][0].sha256 = "0".repeat(64);
   let acks = 0;
-  await assert.rejects(archiveDelivery({ body: event, store: adapter, acknowledge: async () => { acks++; } }), /event ID conflict/);
+  await assert.rejects(archiveDelivery({ body: event, store: adapter, acknowledge: async () => { acks++; } }), /duplicate mismatch/);
   assert.equal(acks, 0);
+});
+
+test("forged matching metadata and mismatched object checksum never acknowledge", async () => {
+  const client = fakeS3(), adapter = store(client);
+  await archiveDelivery({ body: event, store: adapter, acknowledge: async () => {} });
+  const object = [...client.objects.values()][0];
+  object.body = Buffer.from(event); object.body[0] ^= 1;
+  let acks = 0;
+  await assert.rejects(archiveDelivery({body: event, store: adapter, acknowledge: async () => {acks++;}}), /duplicate mismatch/);
+  assert.equal(acks, 0);
+});
+
+test("missing checksum, wrong length or composite checksum fail closed", async () => {
+  const checksum = Buffer.from(digest, "hex").toString("base64");
+  for (const head of [
+    {Metadata:{sha256:digest},ContentLength:event.length},
+    {Metadata:{sha256:digest},ContentLength:event.length+1,ChecksumSHA256:checksum},
+    {Metadata:{sha256:digest},ContentLength:event.length,ChecksumSHA256:checksum,ChecksumType:"COMPOSITE"},
+  ]) {
+    const client = {async send(command) {
+      if (command instanceof PutObjectCommand) throw Object.assign(Error("exists"), {name:"PreconditionFailed"});
+      assert.equal(command.input.ChecksumMode, "ENABLED"); return head;
+    }};
+    let acks = 0;
+    await assert.rejects(archiveDelivery({body:event, store:store(client), acknowledge:async()=>{acks++;}}), /duplicate mismatch/);
+    assert.equal(acks, 0);
+  }
 });
 
 test("network, 409, permission and HEAD failures do not acknowledge", async () => {

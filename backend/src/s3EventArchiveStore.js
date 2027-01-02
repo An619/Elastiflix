@@ -38,9 +38,15 @@ export function createS3EventArchiveStore({ client, PutObjectCommand, HeadObject
         // failures; the caller must not acknowledge and may retry later.
         if (!isPreconditionFailed(error)) throw error;
       }
-      const existing = await client.send(new HeadObjectCommand(common));
-      // A missing checksum fails closed in archiveDelivery; no overwrite occurs.
-      return { created: false, sha256: existing?.Metadata?.sha256 };
+      // Ask S3 for its stored checksum, not only caller-controlled user metadata.
+      // This adapter writes single-part objects; multipart/composite or legacy
+      // objects without a matching full checksum fail closed for manual review.
+      const existing = await client.send(new HeadObjectCommand({...common, ChecksumMode: "ENABLED"}));
+      const expectedChecksum = Buffer.from(sha256, "hex").toString("base64");
+      if (existing?.ContentLength !== body.length || existing?.ChecksumSHA256 !== expectedChecksum ||
+          (existing?.ChecksumType !== undefined && existing.ChecksumType !== "FULL_OBJECT") ||
+          existing?.Metadata?.sha256 !== sha256) throw new Error("event archive duplicate mismatch");
+      return { created: false, sha256 };
     },
   };
 }

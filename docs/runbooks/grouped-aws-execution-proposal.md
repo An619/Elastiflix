@@ -43,3 +43,5 @@ The owner ran the selected-resource read-only inventory after the `dd814b8` chan
 ### Detailed staging resource review
 
 See the [Ohio staging resource and cost review](ohio-staging-resource-cost-review.md) for the proposed resource boundaries, an explicitly partial five-hour price illustration and unresolved pre-apply gates. This is not an executable plan or a current account quote.
+
+For the consolidated current status, preservation boundary and outstanding review artifacts, see the [blocked staging approval package](staging-approval-package.md). It is a draft, not authority to initialize state or provision resources.

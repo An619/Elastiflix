@@ -1,6 +1,9 @@
-# Backend configuration for `terraform init -backend-config=environments/production.backend.hcl`.
-bucket         = "elastiflix-terraform-state-an619"
-key            = "eks/production/terraform.tfstate"
-region         = "us-east-2"
+# INCOMPLETE EXAMPLE ONLY. Do not initialize a backend using this file.
+# Blank values do not select an existing state; Terraform may prompt for input.
+# Production needs its own separately reviewed backend and release approval;
+# never substitute an existing state bucket or key without that review.
+bucket       = ""
+key          = ""
+region       = "us-east-2"
 use_lockfile = true
-encrypt        = true
+encrypt      = true

@@ -101,6 +101,7 @@ def main():
             ('event-archive-identity', ROOT / 'terraform/modules/event-archive-identity'),
             ('movie-snapshot-repository', ROOT / 'terraform/modules/movie-snapshot-repository'),
             ('snapshot-irsa', ROOT / 'terraform/modules/snapshot-irsa'),
+            ('staging-state-recovery', ROOT / 'terraform/modules/staging-state-recovery'),
             ('finops root', ROOT / 'terraform/finops'),
             ('staging-state-bootstrap root', ROOT / 'terraform/staging-state-bootstrap'),
         )

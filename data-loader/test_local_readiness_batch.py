@@ -83,7 +83,7 @@ class BatchTests(unittest.TestCase):
         self.assertIn('Terraform root input guards (provider-free)', labels)
         for candidate in ('cost-inventory', 'cluster-autoscaler-identity', 'event-archive',
                           'event-archive-identity', 'movie-snapshot-repository', 'snapshot-irsa',
-                          'finops root', 'staging-state-bootstrap root', 'EKS root'):
+                          'staging-state-recovery', 'finops root', 'staging-state-bootstrap root', 'EKS root'):
             self.assertIn(f'Terraform {candidate} init (backend disabled)', labels)
             self.assertIn(f'Terraform {candidate} validate', labels)
 

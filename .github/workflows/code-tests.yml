@@ -115,6 +115,14 @@ jobs:
               run: terraform -chdir=terraform init -backend=false
             - name: Validate Terraform configuration
               run: terraform -chdir=terraform validate
+            - name: Validate standalone staging state recovery candidate
+              run: |
+                  set -eu
+                  dir=$(mktemp -d)
+                  trap 'rm -rf "$dir"' EXIT
+                  cp terraform/modules/staging-state-recovery/*.tf "$dir/"
+                  terraform -chdir="$dir" init -backend=false -input=false -no-color
+                  terraform -chdir="$dir" validate -no-color
             # terraform/finops is a separate root, not a module of terraform/.
             # The two steps above only ever initialised the root, so a syntax or
             # reference error in the budget configuration reaches main untouched:

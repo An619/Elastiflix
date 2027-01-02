@@ -19,15 +19,19 @@
 | Archive and replay | Candidate S3/KMS/IAM modules and disabled worker scaffolds; owner-reported local real AMQPS and separate real ES replay drills passed with in-memory storage fakes. | Broker/queue and TLS bootstrap, archive producer, identities, S3/KMS/STS networking, lifecycle, marker retention, duplicate/replay, singleton, monitoring, poison/restart and real AWS recovery tests remain open. Event loss before S3 is possible. |
 | Ingress | [Domainless review](domainless-https-review.md) evaluates a CloudFront hostname, not a completed HTTPS design. | Resolve viewer TLS policy and encrypted authenticated origin, origin bypass, routing, caching, privacy, abuse and lifecycle. Do not expose Elasticsearch or admin endpoints. No silent plaintext downgrade. |
 | Scaling and monitoring | Autoscaler identity and Helm values renderer are candidates; workers and alert rules are disabled/unwired. | Pin and verify controllers, images, RBAC and IAM; test scaling, disruption, health and alert delivery. Autoscaling can increase costs; configure and review bounds. |
-| Budget and notification | Existing $1 budget is preserved. Owner reported approximately zero account-wide costs for a recent 30-day interval; the cost worksheet is incomplete. | Refresh account-wide billing, prices and forecast; verify a separately reviewed $50 budget/notification design, email recipient and stop operator. Alerts do not cap charges. |
+| Budget and notification | Existing $1 budget is preserved. Owner reported approximately zero account-wide costs for a recent 30-day interval; a later budget check reported $1.062 forecast, not actual spend. Selected EC2 prices are available, but the cost worksheet is incomplete. | Refresh account-wide billing, prices and forecast; verify a separately reviewed $50 budget/notification design, email recipient and stop operator. Alerts do not cap charges. |
 
 ## Grouped read-only preflight
 
-Run the [grouped AWS read-only preflight](grouped-staging-read-only-preflight.md) once to collect selected Ohio counts, existing budget/notification status and selected EC2 rate inputs. This does not resolve the remaining implementation, state, security or approval gates.
+The owner reported that the [grouped AWS read-only preflight](grouped-staging-read-only-preflight.md) completed. Results and the partial five-hour cost illustration are recorded in the [Ohio cost review](ohio-staging-resource-cost-review.md#grouped-read-only-preflight-results). This does not resolve the remaining implementation, state, security or approval gates.
 
 ## Cost envelope to complete before review
 
 Use the incomplete [monthly worksheet](../examples/staging-cost-envelope.template.json) and its [instructions](ohio-staging-resource-cost-review.md#offline-monthly-envelope-worksheet). Enter separately sourced monthly amounts for existing account-wide charges, both environments' demo sessions, EKS, node/bastion hours, EBS/snapshots, NAT/public IPv4, load balancing, transfer and requests, S3 versions, KMS/secrets, monitoring, CloudFront/WAF if selected, taxes/support and contingency. Include retained resources and hours beyond the useful demo period. State the assumed session count, node count, rates, source and pricing/allowance verification. Do not replace unknowns with zero or treat the $50 target as a hard cap. Calculate an overrun/retest scenario and agree who stops activity and at what threshold. No completed estimate or spending approval exists yet.
+
+## Grouped risk discussion
+
+The [risk discussion](grouped-staging-risk-discussion.md) brings together state protection, domainless TLS, fail-open event loss, availability, cost and public-abuse tradeoffs. It is not reviewed or accepted; discuss the risks before recording any decision or approving a plan.
 
 ## Pre-approval review artifacts
 

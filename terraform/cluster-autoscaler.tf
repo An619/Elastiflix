@@ -10,7 +10,7 @@ module "cluster_autoscaler_identity" {
   name_prefix         = var.cluster_name
   oidc_issuer_url     = module.eks.cluster_oidc_issuer_url
   oidc_provider_arn   = module.eks.oidc_provider_arn
-  tags                = {
+  tags = {
     Environment = var.environment
     Project     = var.cluster_name
     ManagedBy   = "terraform"

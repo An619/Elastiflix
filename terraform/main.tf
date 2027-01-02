@@ -14,12 +14,12 @@ module "vpc" {
   # Required for the AWS load balancer controller to discover subnets, and for
   # cost allocation reporting (Phase 7).
   private_subnet_tags = {
-    "kubernetes.io/role/internal-elb"                = "1"
-    "kubernetes.io/cluster/${var.cluster_name}-eks"  = "shared"
+    "kubernetes.io/role/internal-elb"               = "1"
+    "kubernetes.io/cluster/${var.cluster_name}-eks" = "shared"
   }
   public_subnet_tags = {
-    "kubernetes.io/role/elb"                         = "1"
-    "kubernetes.io/cluster/${var.cluster_name}-eks"  = "shared"
+    "kubernetes.io/role/elb"                        = "1"
+    "kubernetes.io/cluster/${var.cluster_name}-eks" = "shared"
   }
 
   enable_nat_gateway = true

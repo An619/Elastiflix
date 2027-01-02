@@ -27,7 +27,7 @@ data "aws_iam_policy_document" "inventory" {
   # AWS Describe/List APIs generally require wildcard resources. This role has
   # no create/update/delete/stop permissions and cannot read secret values.
   statement {
-    actions = ["eks:ListClusters", "ec2:DescribeNatGateways", "ec2:DescribeVolumes", "ec2:DescribeInstances", "ec2:DescribeAddresses", "elasticloadbalancing:DescribeLoadBalancers"]
+    actions   = ["eks:ListClusters", "ec2:DescribeNatGateways", "ec2:DescribeVolumes", "ec2:DescribeInstances", "ec2:DescribeAddresses", "elasticloadbalancing:DescribeLoadBalancers"]
     resources = ["*"]
     condition {
       test     = "StringEquals"

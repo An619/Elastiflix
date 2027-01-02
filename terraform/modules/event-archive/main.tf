@@ -48,7 +48,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "events" {
 # owner has reviewed retention semantics and approved the particular bucket.
 # Marker objects live under a different prefix and are NOT expired here.
 resource "aws_s3_bucket_lifecycle_configuration" "events" {
-  bucket = aws_s3_bucket.events.id
+  bucket     = aws_s3_bucket.events.id
   depends_on = [aws_s3_bucket_versioning.events]
 
   rule {

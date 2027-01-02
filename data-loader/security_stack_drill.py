@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 from security_backend_drill import prepare_context, wait_backend, backend_request, SEARCH_BODY
+from security_frontend_context import prepare_frontend
 from security_client_drill import kibana_request, protected_status
 from security_pipeline_drill import adapt_candidate
 
@@ -19,6 +21,41 @@ ROOT = Path(__file__).resolve().parent.parent
 KIBANA_IMAGE = "docker.elastic.co/kibana/kibana:9.1.0"
 LOGSTASH_IMAGE = "docker.elastic.co/logstash/logstash:9.1.0"
 LABEL_KEY = "elastiflix.disposable-security-test"
+
+
+def frontend_request(port, path, payload=None):
+    """Fixed loopback routes; no system proxy and bounded response bytes."""
+    if not isinstance(port, int) or not 1 <= port <= 65535 or path not in ("/", "/api/search"):
+        raise RuntimeError("Invalid disposable frontend endpoint.")
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data,
+                                 headers={"Content-Type": "application/json"}, method="GET" if data is None else "POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=15) as response:
+            body = response.read(4 * 1024 * 1024 + 1)
+            if len(body) > 4 * 1024 * 1024:
+                raise RuntimeError("Disposable frontend response exceeded test limit.")
+            headers = {name.lower(): value for name, value in response.headers.items()}
+            return response.status, headers, body
+    except urllib.error.HTTPError as error:
+        code = error.code
+        error.close()
+        return code, {}, b""
+
+
+def verify_frontend(port, expected_title):
+    status, headers, body = frontend_request(port, "/")
+    if status != 200 or b'<div id="root">' not in body or headers.get("x-content-type-options") != "nosniff":
+        raise RuntimeError("Disposable frontend did not serve the expected synthetic application.")
+    status, headers, body = frontend_request(port, "/api/search", SEARCH_BODY)
+    try:
+        response = json.loads(body)
+        matches = any(item.get("title", {}).get("raw") == expected_title for item in response.get("results", []))
+    except (ValueError, AttributeError, TypeError):
+        raise RuntimeError("Disposable frontend returned an invalid API response.") from None
+    if status != 200 or not matches or headers.get("cache-control") != "no-store" or headers.get("x-content-type-options") != "nosniff":
+        raise RuntimeError("Disposable frontend proxy search or response protections failed.")
 
 
 def run(drill, temp, cert, network, suffix, label, base, context, auth):
@@ -32,22 +69,24 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         raise RuntimeError("Unable to inspect stack test inputs.") from None
     if changed.returncode or tracked.returncode or any((ROOT / p).is_symlink() or not (ROOT / p).is_file() for p in paths):
         raise RuntimeError("Stack pipeline inputs are untracked, modified, missing or symbolic links.")
-    names = {key: "elastiflix-security-stack-" + key + "-" + suffix for key in ("backend", "kibana", "logstash")}
-    image = "elastiflix-security-stack-backend:" + suffix
-    print("Disposable stack resources: " + image + ", " + ", ".join(names.values()), flush=True)
+    names = {key: "elastiflix-security-stack-" + key + "-" + suffix for key in ("backend", "frontend", "kibana", "logstash")}
+    images = {key: "elastiflix-security-stack-" + key + ":" + suffix for key in ("backend", "frontend")}
+    print("Disposable stack resources: " + ", ".join(images.values()) + ", " + ", ".join(names.values()), flush=True)
     resources = []
-    image_built = False
+    built_images = []
     try:
-        work = Path(temp) / "stack-build-context"
-        work.mkdir()
-        prepare_context(work)
-        if image in drill.docker(["image", "ls", "--filter", "reference=" + image, "--format", "{{.Repository}}:{{.Tag}}"], 15).splitlines():
-            raise RuntimeError("Disposable stack image tag already exists; refusing to overwrite it.")
-        print("Building the disposable backend image (dependency download may take time)...", flush=True)
-        drill.docker(["build", "--tag", image, "--label", label, "--file", str(work / "Dockerfile.prod"), str(work)], 900)
-        image_built = True
-        if drill.docker(["image", "inspect", "--format", '{{ index .Config.Labels "elastiflix.disposable-security-test" }}', image], 15) != suffix:
-            raise RuntimeError("Disposable stack image label mismatch; refusing to run it.")
+        for kind, prepare in (("backend", prepare_context), ("frontend", prepare_frontend)):
+            work = Path(temp) / ("stack-build-context-" + kind)
+            work.mkdir()
+            prepare(work)
+            image = images[kind]
+            if image in drill.docker(["image", "ls", "--filter", "reference=" + image, "--format", "{{.Repository}}:{{.Tag}}"], 15).splitlines():
+                raise RuntimeError("Disposable stack image tag already exists; refusing to overwrite it.")
+            print("Building the disposable " + kind + " image (dependency download may take time)...", flush=True)
+            drill.docker(["build", "--tag", image, "--label", label, "--file", str(work / "Dockerfile.prod"), str(work)], 900)
+            built_images.append(image)
+            if drill.docker(["image", "inspect", "--format", '{{ index .Config.Labels "elastiflix.disposable-security-test" }}', image], 15) != suffix:
+                raise RuntimeError("Disposable stack image label mismatch; refusing to run it.")
         def create(kind, args):
             cid = drill.identifier(drill.docker(["create", "--name", names[kind], "--label", label, *args], 600))
             resources.append((cid, names[kind]))
@@ -75,7 +114,7 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         kibana_ca.mkdir(parents=True)
         (kibana_ca / "ca.crt").write_bytes(cert)
         (kibana_ca / "ca.crt").chmod(0o644)
-        print("Starting the three disposable components...", flush=True)
+        print("Starting the four disposable components...", flush=True)
         kibana = create("kibana", ["--network", network, "--publish", "127.0.0.1::5601", "--memory", "2g",
             "--env", "SERVER_HOST=0.0.0.0", "--env", "ELASTICSEARCH_HOSTS=https://elasticsearch:9200",
             "--env", "ELASTICSEARCH_SERVICEACCOUNTTOKEN=" + token["token"]["value"],
@@ -115,13 +154,17 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         (backend_secrets / "elasticsearch-http-ca.crt").write_bytes(cert)
         (backend_secrets / "elasticsearch-api-key").write_bytes(reader["encoded"].encode("ascii"))
         for item in backend_secrets.iterdir(): item.chmod(0o644)
-        backend = create("backend", ["--network", network, "--publish", "127.0.0.1::17700", "--memory", "512m",
+        backend = create("backend", ["--network", network, "--network-alias", "backend", "--publish", "127.0.0.1::17700", "--memory", "512m",
             "--env", "ES_SECURITY_MODE=tls", "--env", "ES_HOST=https://elasticsearch:9200", "--env", "ES_INDEX=" + index,
             "--env", "ES_API_KEY_FILE=/run/secrets/elastiflix/elasticsearch-api-key",
-            "--env", "ES_CA_FILE=/run/secrets/elastiflix/elasticsearch-http-ca.crt", image])
+            "--env", "ES_CA_FILE=/run/secrets/elastiflix/elasticsearch-http-ca.crt", images["backend"]])
         drill.docker(["cp", str(backend_secrets.parent), backend + ":/run/"], 60)
         drill.docker(["start", backend], 60)
         backend_port = wait_backend(drill, backend)
+        frontend = create("frontend", ["--network", network, "--publish", "127.0.0.1::8080", "--memory", "256m", images["frontend"]])
+        drill.docker(["start", frontend], 60)
+        info = json.loads(drill.docker(["inspect", frontend], 15))[0]
+        frontend_port = drill.local.loopback_port(info["NetworkSettings"]["Ports"]["8080/tcp"])
         deadline = time.monotonic() + 360
         while True:
             status, response = drill.request(base + "/" + index + "/_doc/synthetic-stack-1", context, authorization=auth)
@@ -138,6 +181,8 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         drill.expect_status(status, 200, "Anonymous coordinated backend search")
         if not any(result.get("title", {}).get("raw") == movie["title"] for result in response.get("results", [])):
             raise RuntimeError("Backend did not return the Logstash-indexed synthetic movie.")
+        verify_frontend(frontend_port, movie["title"])
+        print("PASS: disposable frontend served the application and proxied anonymous search to the synthetic TLS-backed backend.", flush=True)
         deadline = time.monotonic() + 360
         while True:
             try:
@@ -153,7 +198,7 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
         if not protected_status(code, location): raise RuntimeError("Anonymous synthetic Kibana administration was not denied.")
         code, _, _ = kibana_request(kibana_port, "/api/saved_objects/_find?type=index-pattern", auth)
         drill.expect_status(code, 200, "Synthetic Kibana operator")
-        for cid in (backend, kibana, logstash):
+        for cid in (backend, frontend, kibana, logstash):
             if drill.docker(["inspect", "--format", "{{.State.Running}}", cid], 15) != "true":
                 raise RuntimeError("A disposable stack client stopped before completion.")
         print("PASS: concurrent Logstash indexed a synthetic movie, backend returned it anonymously, and Kibana denied anonymous administration while allowing a synthetic operator.", flush=True)
@@ -167,7 +212,7 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
                     failures.append(name)
             except (OSError, subprocess.SubprocessError):
                 failures.append(name)
-        if image_built:
+        for image in reversed(built_images):
             try:
                 check = subprocess.run(["docker", "image", "inspect", "--format", '{{ index .Config.Labels "elastiflix.disposable-security-test" }}', image],
                                        capture_output=True, text=True, timeout=30)

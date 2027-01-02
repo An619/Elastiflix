@@ -15,9 +15,9 @@ spec.loader.exec_module(stack)
 
 
 class StackDrillTests(unittest.TestCase):
-    def test_mocked_three_components_overlap_and_cleanup_is_scoped(self):
+    def test_mocked_four_components_overlap_and_cleanup_is_scoped(self):
         suffix = "1" * 32
-        ids = iter(["a" * 64, "b" * 64, "c" * 64])
+        ids = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
         created, commands, cleanups = [], [], []
         def docker(args, timeout=60):
             commands.append(args)
@@ -28,7 +28,7 @@ class StackDrillTests(unittest.TestCase):
                 created.append(cid)
                 return cid
             if args[:2] == ["inspect", "--format"]: return "true"
-            if args[0] == "inspect": return '[{"NetworkSettings":{"Ports":{"5601/tcp":[{"HostIp":"127.0.0.1","HostPort":"12345"}]}}}]'
+            if args[0] == "inspect": return '[{"NetworkSettings":{"Ports":{"5601/tcp":[{"HostIp":"127.0.0.1","HostPort":"12345"}],"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"12346"}]}}}]'
             if args[0] == "cp" and Path(args[1]).is_dir() and Path(args[1]).name == "security-pipeline":
                 self.assertNotIn("synthetic-secret", (Path(args[1]) / "pipeline.conf").read_text(encoding="utf-8"))
             return ""
@@ -39,8 +39,8 @@ class StackDrillTests(unittest.TestCase):
             if "/credential/token/" in url: return 200, {"token": {"value": "synthetic-token"}}
             if url.endswith("/_security/user") or url.endswith("/_doc/forbidden"): return 403, None
             if url.endswith("/_doc/synthetic-stack-1"):
-                self.assertEqual(len(created), 3)
-                self.assertEqual(cleanups, [], "all three clients must remain alive during indexing")
+                self.assertEqual(len(created), 4)
+                self.assertEqual(cleanups, [], "all four clients must remain alive during indexing")
                 return 200, {"_source": {"title": "Synthetic Coordinated Movie"}}
             if url.endswith("/_refresh"): return 200, {}
             raise AssertionError("unexpected test endpoint")
@@ -52,7 +52,7 @@ class StackDrillTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
             raise AssertionError("unexpected subprocess")
         def kibana(_port, path, authorization=None):
-            self.assertEqual(cleanups, [], "all three clients must remain alive during Kibana checks")
+            self.assertEqual(cleanups, [], "all four clients must remain alive during Kibana checks")
             if path == "/api/status": return 200, None, b'{"status":{"overall":{"level":"available"}}}'
             if authorization: return 200, None, b"{}"
             return 401, None, b""
@@ -62,17 +62,32 @@ class StackDrillTests(unittest.TestCase):
                                   expect_status=expect, local=SimpleNamespace(loopback_port=lambda _: 12345))
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as folder, patch.object(stack.subprocess, "run", side_effect=process), \
-             patch.object(stack, "prepare_context", side_effect=prepare), patch.object(stack, "wait_backend", return_value=12346), \
+             patch.object(stack, "prepare_context", side_effect=prepare), patch.object(stack, "prepare_frontend", side_effect=prepare), \
+             patch.object(stack, "verify_frontend") as frontend_check, patch.object(stack, "wait_backend", return_value=12346), \
              patch.object(stack, "backend_request", return_value=(200, {"results": [{"title": {"raw": "Synthetic Coordinated Movie"}}]})), \
              patch.object(stack, "kibana_request", side_effect=kibana), contextlib.redirect_stdout(output):
             stack.run(adapter, Path(folder), b"synthetic-ca", "synthetic-network", suffix,
                       stack.LABEL_KEY + "=" + suffix, "https://synthetic", None, "synthetic-admin")
-        self.assertEqual(output.getvalue().count("PASS:"), 2)
+        self.assertEqual(output.getvalue().count("PASS:"), 3)
+        frontend_check.assert_called_once_with(12345, "Synthetic Coordinated Movie")
         self.assertNotIn("synthetic-secret", output.getvalue())
         self.assertNotIn("synthetic-token", output.getvalue())
         self.assertEqual([x[3] for x in cleanups if x[:3] == ["docker", "rm", "-f"]], list(reversed(created)))
-        self.assertEqual(cleanups[-1], ["docker", "image", "rm", "elastiflix-security-stack-backend:" + suffix])
+        self.assertEqual(cleanups[-2:], [["docker", "image", "rm", "elastiflix-security-stack-frontend:" + suffix],
+                                         ["docker", "image", "rm", "elastiflix-security-stack-backend:" + suffix]])
         self.assertFalse(any(x[:2] == ["rm", "-f"] for x in commands), "no client removed before final checks")
+
+    def test_frontend_requires_static_page_proxy_result_and_no_store(self):
+        root = (200, {"x-content-type-options": "nosniff"}, b'<div id="root"></div>')
+        good = (200, {"x-content-type-options": "nosniff", "cache-control": "no-store"},
+                b'{"results":[{"title":{"raw":"Synthetic Movie"}}]}')
+        with patch.object(stack, "frontend_request", side_effect=[root, good]):
+            stack.verify_frontend(12345, "Synthetic Movie")
+        for bad in ((200, {}, good[2]), (500, good[1], good[2]), (200, good[1], b'not json'),
+                    (200, good[1], b'{"results":[]}')):
+            with self.subTest(bad=bad), patch.object(stack, "frontend_request", side_effect=[root, bad]):
+                with self.assertRaises(RuntimeError):
+                    stack.verify_frontend(12345, "Synthetic Movie")
 
     def test_existing_image_tag_is_not_overwritten_or_removed(self):
         suffix = "1" * 32
@@ -84,7 +99,7 @@ class StackDrillTests(unittest.TestCase):
         adapter = SimpleNamespace(docker=docker)
         with tempfile.TemporaryDirectory() as folder, \
              patch.object(stack.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as process, \
-             patch.object(stack, "prepare_context"), contextlib.redirect_stdout(io.StringIO()):
+             patch.object(stack, "prepare_context"), patch.object(stack, "prepare_frontend"), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "already exists"):
                 stack.run(adapter, Path(folder), b"ca", "network", suffix,
                           stack.LABEL_KEY + "=" + suffix, "https://synthetic", None, "auth")

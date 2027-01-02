@@ -562,22 +562,24 @@ metadata:
   namespace: elastiflix-secure-staging
 automountServiceAccountToken: false
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: batch/v1
+kind: Job
 metadata:
   name: event-consumer
   namespace: elastiflix-secure-staging
 spec:
-  replicas: 0
-  selector:
-    matchLabels: &id001
-      app: event-consumer
+  suspend: true
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
   template:
     metadata:
-      labels: *id001
+      labels:
+        app: event-consumer
     spec:
       serviceAccountName: secure-staging-event-consumer
       automountServiceAccountToken: false
+      restartPolicy: Never
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -650,22 +652,24 @@ metadata:
   namespace: elastiflix-secure-staging
 automountServiceAccountToken: false
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: batch/v1
+kind: Job
 metadata:
   name: event-replay
   namespace: elastiflix-secure-staging
 spec:
-  replicas: 0
-  selector:
-    matchLabels: &id001
-      app: event-replay
+  suspend: true
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
   template:
     metadata:
-      labels: *id001
+      labels:
+        app: event-replay
     spec:
       serviceAccountName: secure-staging-event-replay
       automountServiceAccountToken: false
+      restartPolicy: Never
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

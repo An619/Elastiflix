@@ -42,14 +42,14 @@ def policy(name, selector, policy_type, rule):
 
 
 def dormant_worker(name, command, env, secret_sources):
-    """Zero replicas and disabled process until full staging review."""
+    """Suspended, non-retrying synthetic job; no worker is started here."""
     labels = {"app": name}
     service_account = "secure-staging-" + name
     sources = []
     for secret_name, keys in secret_sources:
         sources.append({"secret": {"name": secret_name, "items": [
             {"key": key, "path": path} for key, path in keys]}})
-    pod = {"serviceAccountName": service_account, "automountServiceAccountToken": False,
+    pod = {"serviceAccountName": service_account, "automountServiceAccountToken": False, "restartPolicy": "Never",
            "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
                                "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
            "terminationGracePeriodSeconds": 20,
@@ -64,8 +64,10 @@ def dormant_worker(name, command, env, secret_sources):
     return [
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": service_account, "namespace": NAMESPACE},
          "automountServiceAccountToken": False},
-        {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NAMESPACE},
-         "spec": {"replicas": 0, "selector": {"matchLabels": labels},
+        # Do not retry failed processes automatically. A Job is not a distributed
+        # lock: disruptions and control-plane races can still overlap pods.
+        {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": NAMESPACE},
+         "spec": {"suspend": True, "parallelism": 1, "completions": 1, "backoffLimit": 0,
                   "template": {"metadata": {"labels": labels}, "spec": pod}}},
     ]
 
@@ -104,7 +106,7 @@ def render():
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "frontend", "namespace": NAMESPACE},
          "spec": {"type": "ClusterIP", "selector": {"app": "frontend"}, "ports": [{"name": "http", "port": 80, "targetPort": "http"}]}},
     ])
-    # Worker manifests are nonfunctional, disabled scaffolding. No Secrets,
+    # Worker manifests are nonfunctional, suspended scaffolding. No Secrets,
     # broker, IAM role, S3 route, queue or real configuration is created here.
     workloads.extend(dormant_worker("event-consumer", "src/eventConsumerMain.js", [
         ("EVENT_CONSUMER_ENABLED", "false"), ("EVENT_CONSUMER_ES_HOST", "https://elasticsearch:9200"),

@@ -34,7 +34,7 @@ class SecureStagingCandidate(unittest.TestCase):
         self.assertEqual(docs("kustomization.yaml")[0]["resources"],["workloads.yaml","configmaps.yaml","network-policy.yaml"])
         for item in self.workloads+self.configmaps+self.policies:
             self.assertEqual(item["metadata"]["namespace"],"elastiflix-secure-staging")
-            self.assertIn(item["kind"],{"Deployment","StatefulSet","Service","ServiceAccount","ConfigMap","NetworkPolicy"})
+            self.assertIn(item["kind"],{"Deployment","StatefulSet","Service","ServiceAccount","ConfigMap","NetworkPolicy","Job"})
             if item["kind"]=="Service":
                 self.assertNotIn(item["spec"].get("type"), ("NodePort","LoadBalancer","ExternalName"))
                 self.assertNotIn("externalIPs",item["spec"])
@@ -70,9 +70,14 @@ class SecureStagingCandidate(unittest.TestCase):
     def test_workers_are_dormant_with_dedicated_service_accounts_and_no_credentials(self):
         for name, enabled, command in (("event-consumer", "EVENT_CONSUMER_ENABLED", "src/eventConsumerMain.js"),
                                        ("event-replay", "EVENT_REPLAY_ENABLED", "src/eventReplayMain.js")):
-            deployment=resource(self.workloads,"Deployment",name)
-            self.assertEqual(deployment["spec"]["replicas"],0)
-            pod=deployment["spec"]["template"]["spec"]
+            job=resource(self.workloads,"Job",name)
+            self.assertEqual(job["apiVersion"],"batch/v1")
+            self.assertTrue(job["spec"]["suspend"])
+            self.assertEqual(job["spec"]["backoffLimit"],0)
+            self.assertEqual(job["spec"]["parallelism"],1)
+            self.assertEqual(job["spec"]["completions"],1)
+            pod=job["spec"]["template"]["spec"]
+            self.assertEqual(pod["restartPolicy"],"Never")
             self.assertEqual(pod["serviceAccountName"],"secure-staging-"+name)
             self.assertFalse(pod["automountServiceAccountToken"])
             account=resource(self.workloads,"ServiceAccount","secure-staging-"+name)
@@ -89,11 +94,11 @@ class SecureStagingCandidate(unittest.TestCase):
             self.assertTrue(container["volumeMounts"][0]["readOnly"])
             sources=pod["volumes"][0]["projected"]["sources"]
             self.assertTrue(all("secret" in source for source in sources))
-        consumer=resource(self.workloads,"Deployment","event-consumer")["spec"]["template"]["spec"]
+        consumer=resource(self.workloads,"Job","event-consumer")["spec"]["template"]["spec"]
         projected={item["path"] for source in consumer["volumes"][0]["projected"]["sources"] for item in source["secret"]["items"]}
         self.assertEqual(projected,{"event-consumer-es-api-key","event-consumer-rabbitmq-password",
                                     "elasticsearch-http-ca.crt","rabbitmq-ca.crt"})
-        replay=resource(self.workloads,"Deployment","event-replay")["spec"]["template"]["spec"]
+        replay=resource(self.workloads,"Job","event-replay")["spec"]["template"]["spec"]
         projected={item["path"] for source in replay["volumes"][0]["projected"]["sources"] for item in source["secret"]["items"]}
         self.assertEqual(projected,{"event-replay-rabbitmq-password","rabbitmq-ca.crt"})
         self.assertIn("secure-staging-consumer-to-es",{p["metadata"]["name"] for p in self.policies})

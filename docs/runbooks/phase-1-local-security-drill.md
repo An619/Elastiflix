@@ -169,8 +169,10 @@ python data-loader/integration-security-docker.py --stack
 
 Docker Desktop and previously installed backend npm dependencies are required. Send only PASS lines or the sanitized `SECURITY DRILL FAILED` line, not container logs, environment values or generated files. If cleanup fails, inspect only the printed uniquely named resources; do not bulk-prune Docker. No AWS action or spending is authorized by this drill.
 
-## Backend shutdown extension — prepared, Docker run pending
+## Backend shutdown extension — owner-reported local pass
 
 The `--backend` drill now also sends SIGTERM (via Docker stop) to the successful, idle synthetic backend after search checks and requires a clean exit within the Docker stop window with no OOM kill. It builds from the current tracked production Dockerfile and its Dockerfile-specific context rules; it still uses only synthetic credentials and a deliberately unavailable broker. The sandbox ran mocked harness and shutdown tests, not Docker. A successful run would not test a blocked JavaScript event loop, in-flight search, active archive/S3 drain, Kubernetes termination or recovery; forced termination can still lose unarchived events.
 
 After pulling the reviewed branch and starting Docker Desktop, run the existing combined `--backend` command shown above. Share only PASS lines or the sanitized failure line; if cleanup fails, inspect only the uniquely named disposable test resources. Do not expose synthetic or real credentials or Docker logs.
+
+The owner subsequently reported a passing disposable Docker run after the request to pull `24f3d90`: authenticated HTTPS Elasticsearch, backend anonymous search/autocomplete with unavailable broker, request validation, revoked-key and wrong-CA tests, and the idle backend SIGTERM exit all passed. No cleanup failure was reported, although the output does not independently show a cleanup completion line, exact checkout hash or tool versions. This is a local idle shutdown check, not proof of graceful drain under load, an active S3 archive, Kubernetes termination, zero data loss or AWS readiness.

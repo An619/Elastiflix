@@ -118,3 +118,7 @@ cp docs/examples/staging-cost-envelope.template.json "$HOME/elastiflix-staging-c
 ```
 
 This is arithmetic, not billing reconciliation, a verified forecast, a quote, approval, an alarm, or a spend cap. A result at or below $50 does not authorize an apply. Compare with actual billing and a separately reviewed resource-by-resource cost and contingency plan before seeking approval.
+
+### Owner-reported 30-day Cost Explorer output
+
+The owner supplied an account-wide `UnblendedCost` query result for **2026-12-03 through 2027-01-02** (end exclusive): 2026-12-03 through 2027-01-01 was `-0.0000000125 USD` (not estimated), and 2027-01-01 through 2027-01-02 was `0 USD` (estimated). This is effectively zero for the returned period, not a forecast, a resource inventory, verification of Free Tier eligibility, or a guarantee of no charges. The dates in the returned output are later than the session's reported current date; the execution date, local clock and intended account have not been independently verified, so do not treat the result as a current billing baseline until reconciled. No account number was supplied. Account-wide charges outside this interval and costs for planned resources remain unknown.

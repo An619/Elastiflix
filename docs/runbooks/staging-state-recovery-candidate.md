@@ -37,3 +37,5 @@ git pull --ff-only &&
 ```
 
 Report only the PASS/FAIL output. On failure the script suppresses Terraform's raw output; do not share state contents or point it at a real backend. If interrupted or temporary cleanup fails, inspect only the uniquely prefixed `elastiflix-synthetic-state-` temporary directory; it contains no intended real state. Never delete other state or use broad cleanup. A passing result advances only the synthetic local check; the separate AWS backup/recovery design and approval gate remain open.
+
+**Owner-reported result:** after the request to pull `a5bda7e`, the owner reported that the local synthetic state copy, corruption detection, lineage/serial and Terraform interpretation passed. The supplied output did not include the checkout hash or Terraform version. This was a same-local-filesystem synthetic exercise, not an independent backup, S3, locking, IAM or real infrastructure recovery test. The recovery and backend-use gates remain open.

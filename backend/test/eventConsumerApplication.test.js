@@ -65,6 +65,15 @@ test("stop while preflight is pending never opens broker",async()=>{
   assert.equal(connections,0);assert.equal(closed,1);assert.equal(app.status().stopped,true);
 });
 
+test("intentional stop while preflight rejects does not report a false failure",async()=>{
+  let reject,connections=0,closed=0;
+  const client={indices:{get:()=>new Promise((_,r)=>{reject=r;})},async create(){},async get(){},async close(){closed++;}};
+  const app=createEventConsumerApplication({client,index,connect:async()=>{connections++;}});
+  const starting=app.start();app.stop();reject(Error("closed"));await starting;await flush();
+  assert.equal(connections,0);assert.equal(closed,1);assert.equal(app.status().failure,null);
+  assert.equal(app.status().stopped,true);assert.equal(app.status().checking,false);
+});
+
 test("standalone consumer fails closed when not enabled without exposing environment",async()=>{
   const {spawnSync}=await import("node:child_process");
   const result=spawnSync(process.execPath,["src/eventConsumerMain.js"],{cwd:process.cwd(),

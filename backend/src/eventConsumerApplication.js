@@ -26,7 +26,9 @@ export function createEventConsumerApplication({client,index,connect,workerOptio
       if (!isExpectedEventIndex(result,index)) throw new Error("event index preflight failed");
       if (!stopped) await service.start();
     } catch {
-      failure="index_preflight"; stopped=true; service.stop(); void closeClient();
+      // Closing the ES client during an intentional stop can reject the
+      // outstanding preflight. Do not misreport shutdown as a startup failure.
+      if (!stopped) {failure="index_preflight"; stopped=true; service.stop(); void closeClient();}
     } finally {checking=false;}
   }
   function stop() {stopped=true;service.stop();void closeClient();return status();}

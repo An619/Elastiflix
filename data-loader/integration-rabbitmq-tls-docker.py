@@ -2,6 +2,7 @@
 """Disposable synthetic RabbitMQ TLS test. No AWS, live broker or existing data."""
 import importlib.util
 import json
+import re
 import secrets
 import subprocess
 import sys
@@ -16,6 +17,31 @@ base=importlib.util.module_from_spec(spec);spec.loader.exec_module(base)
 LABEL="elastiflix.disposable-rabbitmq-tls-test"
 ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.1.0"
 RABBIT_IMAGE="rabbitmq:4.1"
+# Only these fixed, payload-free child messages may be surfaced.
+PASS_LINES = frozenset({
+    "PASS: private-CA AMQPS confirmed a synthetic event; wrong CA, hostname and credentials were rejected.",
+    "PASS: replay and consumer used AMQPS; a synthetic live event and replay produced one fake-index record.",
+})
+STAGES = frozenset({"input", "broker_connection", "publisher_setup", "publish_confirm", "wrong_ca", "wrong_hostname",
+                    "wrong_credentials", "replay_configuration", "archive", "replay_scan", "replay_drain",
+                    "consumer_configuration", "consumer_startup", "consumer_processing", "consumer_shutdown", "consumer_verification"})
+
+
+def report_client(result):
+    """Expose only fixed messages and an allowlisted stage, never raw output."""
+    passed = {line for line in result.stdout.splitlines() if line in PASS_LINES}
+    for line in sorted(passed):
+        print(line, flush=True)
+    if result.returncode:
+        stage = "unknown"
+        for line in result.stderr.splitlines():
+            match = re.fullmatch(r"FAIL: AMQPS_STAGE=([a-z_]+); credentials and error details suppressed\.", line)
+            if match and match.group(1) in STAGES:
+                stage = match.group(1)
+                break
+        raise RuntimeError("Synthetic AMQPS test failed at stage " + stage + "; raw errors and credentials suppressed.")
+    if passed != PASS_LINES:
+        raise RuntimeError("Synthetic AMQPS test did not report both expected checks; raw output suppressed.")
 
 
 def main():
@@ -65,8 +91,7 @@ def main():
                     input=payload,capture_output=True,text=True,timeout=180,cwd=ROOT/"backend")
             except (OSError,subprocess.SubprocessError):
                 raise RuntimeError("Synthetic AMQPS client failed or timed out.") from None
-            if result.returncode: raise RuntimeError("Synthetic AMQPS test failed; raw errors and credentials suppressed.")
-            print(result.stdout.strip(),flush=True)
+            report_client(result)
             print("LIMITS: single-node broker, in-memory fake S3 and ES only; no client certificates, real S3/ES, Kubernetes, AWS or retention proof.",flush=True)
     finally:
         failures=[]

@@ -44,7 +44,8 @@ class RabbitTLSDrill(unittest.TestCase):
             payload=json.loads(kwargs["input"])
             self.assertEqual(payload["port"],12345);self.assertRegex(payload["user"],r"^test_[0-9a-f]{32}$")
             self.assertRegex(payload["password"],r"^[0-9a-f]{64}$");self.assertIn("BEGIN CERTIFICATE",payload["ca"])
-            return subprocess.CompletedProcess(args,1 if fail_node else 0,"synthetic output","private detail")
+            stdout="\n".join(sorted(drill.PASS_LINES)) if not fail_node else "private detail"
+            return subprocess.CompletedProcess(args,1 if fail_node else 0,stdout,"private detail")
         out=io.StringIO()
         with patch.object(drill.base.local,"require_local_docker"),patch.object(drill.base,"docker",side_effect=docker), \
              patch.object(drill.subprocess,"run",side_effect=node),contextlib.redirect_stdout(out):
@@ -56,6 +57,28 @@ class RabbitTLSDrill(unittest.TestCase):
         self.assertIn(["network","rm",ids["net"]],calls)
         self.assertNotIn("private detail",out.getvalue())
         return calls
+    def test_reports_only_allowlisted_passes_and_failure_stage(self):
+        safe = next(iter(drill.PASS_LINES))
+        child = subprocess.CompletedProcess([], 1, safe + "\nsecret-in-stdout",
+            "secret-in-stderr\nFAIL: AMQPS_STAGE=wrong_hostname; credentials and error details suppressed.\n")
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            with self.assertRaises(RuntimeError) as error:
+                drill.report_client(child)
+        self.assertIn("wrong_hostname",str(error.exception))
+        self.assertNotIn("secret",str(error.exception)+output.getvalue())
+        self.assertIn(safe,output.getvalue())
+
+    def test_unknown_stage_and_incomplete_success_fail_without_raw_output(self):
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            with self.assertRaises(RuntimeError) as failure:
+                drill.report_client(subprocess.CompletedProcess([],1,"secret","FAIL: AMQPS_STAGE=stolen; credentials and error details suppressed."))
+            self.assertIn("stage unknown",str(failure.exception))
+            with self.assertRaises(RuntimeError) as incomplete:
+                drill.report_client(subprocess.CompletedProcess([],0,"secret",""))
+        self.assertNotIn("secret",output.getvalue()+str(failure.exception)+str(incomplete.exception))
+
     def test_only_created_resources_are_used_and_cleaned(self):self.run_fake()
     def test_failed_client_still_cleans(self):self.run_fake(fail_node=True)
     def test_nonloopback_binding_refused_and_cleaned(self):self.run_fake(wrong_ip=True)

@@ -26,6 +26,12 @@ test('deadline forces a single nonzero exit and ignores late completion',async()
   resolve();await tick();assert.deepEqual(state.exits,[1]);
 });
 
+test('an already-fired deadline prevents delayed cleanup from starting',async()=>{
+  let calls=0;const state=setup(async()=>{calls++;});
+  state.coordinator.begin('SIGTERM');state.fire();await tick();
+  assert.equal(calls,0);assert.deepEqual(state.exits,[1]);
+});
+
 test('failed drain exits nonzero without exposing exception details',async()=>{
   const state=setup(async()=>{throw Error('sensitive');});
   state.coordinator.begin('SIGINT');await tick();

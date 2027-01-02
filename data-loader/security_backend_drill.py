@@ -97,6 +97,19 @@ def wait_backend(drill, container):
         time.sleep(2)
 
 
+def verify_graceful_stop(drill, container):
+    """Test SIGTERM on this already-created disposable backend only."""
+    if drill.docker(["inspect", "--format", "{{.State.Running}}", container], 15) != "true":
+        raise RuntimeError("Disposable backend was not running before stop.")
+    # Docker sends SIGTERM then SIGKILL after 18 seconds. The process has a
+    # 15-second best-effort deadline; exit 0 proves neither drains under load
+    # nor protection from crashes, hung event loops, or data loss.
+    drill.docker(["stop", "--time", "18", container], 30)
+    status = drill.docker(["inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", container], 15)
+    if status != "exited 0 false":
+        raise RuntimeError("Disposable backend did not exit cleanly after SIGTERM.")
+
+
 def observed_broker_failure(container, encoded_key):
     """Inspect only bounded local test logs; never print raw output or secrets."""
     try:
@@ -226,6 +239,9 @@ def run(drill, temp, cert, network, suffix, label, valid_key, revoked_key):
                 print("PASS: real backend rejected the synthetic " + ("revoked key" if key.endswith("key") else "wrong CA") + " and readiness without exposing error details.", flush=True)
             if not observed_broker_failure(container, api_key):
                 raise RuntimeError("Disposable backend lost the expected broker-failure evidence.")
+            if key == "backend-good":
+                verify_graceful_stop(drill, container)
+                print("PASS: idle disposable backend exited cleanly after SIGTERM with broker unavailable.", flush=True)
             remove(container, key)
         print("LIMITS: disposable container and test-only files; not real inference models, Kubernetes mounts, broker-after-start failure, ingress or AWS.", flush=True)
     finally:

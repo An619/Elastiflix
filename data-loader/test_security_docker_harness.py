@@ -463,12 +463,23 @@ class SecurityDrillTests(unittest.TestCase):
         cleanup.assert_called_once()
         self.assertEqual(cleanup.call_args.args[0][:3], ["docker", "image", "inspect"])
 
+    def test_backend_stop_rejects_missing_running_state_and_nonzero_exit(self):
+        for before, after in (("false", "exited 0 false"), ("true", "exited 137 false"),
+                              ("true", "exited 0 true"), ("true", "running 0 false")):
+            def docker(args, timeout=60):
+                if args[0] == "stop": return ""
+                return before if args[2] == "{{.State.Running}}" else after
+            with self.subTest(before=before, after=after), self.assertRaises(RuntimeError):
+                backend.verify_graceful_stop(SimpleNamespace(docker=docker), "synthetic-id")
+
     def test_backend_drill_is_synthetic_and_cleans_only_owned_resources(self):
         seen, state = [], {"case": None}
         ids = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
         def docker(args, timeout=60):
             seen.append(list(args))
             if args[:2] == ["image", "inspect"]: return "1" * 32
+            if args[:2] == ["inspect", "--format"] and args[2] == "{{.State.Running}}": return "true"
+            if args[:2] == ["inspect", "--format"] and "State.ExitCode" in args[2]: return "exited 0 false"
             if args[0] == "build":
                 context = Path(args[-1])
                 self.assertFalse((context / "secrets").exists())
@@ -498,7 +509,8 @@ class SecurityDrillTests(unittest.TestCase):
              contextlib.redirect_stdout(output):
             backend.run(adapter, Path(folder), b"trusted-synthetic-ca", "test-network", "1" * 32, "elastiflix.disposable-security-test=" + "1" * 32,
                         "valid-synthetic-api-key", "revoked-synthetic-api-key")
-        self.assertEqual(output.getvalue().count("PASS:"), 3)
+        self.assertEqual(output.getvalue().count("PASS:"), 4)
+        self.assertTrue(any(args[:3] == ["stop", "--time", "18"] for args in seen))
         self.assertNotIn("synthetic-api-key", output.getvalue())
         self.assertNotIn("synthetic-rabbit-password", output.getvalue())
         self.assertEqual(sum(args[0] == "create" for args in seen), 4)

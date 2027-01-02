@@ -17,7 +17,7 @@ export function createBoundedShutdown({drain, force, finish, timeoutMs = 15000,
       try { force(); } catch { /* bounded shutdown must still finish */ }
       finish(1);
     }, timeoutMs);
-    Promise.resolve().then(() => drain(signal)).then(
+    Promise.resolve().then(() => completed ? undefined : drain(signal)).then(
       () => {
         if (completed) return;
         completed = true;

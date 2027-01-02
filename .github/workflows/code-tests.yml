@@ -89,6 +89,7 @@ jobs:
                   /tmp/observability-venv/bin/python -m unittest data-loader/test_validate_observability.py
                   /tmp/observability-venv/bin/python scripts/validate-observability.py
                   /tmp/observability-venv/bin/python scripts/validate-staging-schemas.py
+                  /tmp/observability-venv/bin/python -m unittest discover -s data-loader -p 'test_security_staging_network_model.py'
 
             # --- Infrastructure checks ---
             - name: Setup Terraform

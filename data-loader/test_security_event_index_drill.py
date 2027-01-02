@@ -31,7 +31,7 @@ class EventIndexDrillTests(unittest.TestCase):
             drill.run(adapter,b"-----BEGIN CERTIFICATE-----\nsynthetic",12345,suffix,"https://127.0.0.1:12345",object(),"admin")
         self.assertEqual(requests[0][0],"https://127.0.0.1:12345/" + index)
         self.assertEqual(requests[1][2]["role_descriptors"]["event_writer"]["indices"][0]["names"],[index])
-        self.assertEqual(requests[1][2]["role_descriptors"]["event_writer"]["indices"][0]["privileges"],["create_doc","read"])
+        self.assertEqual(requests[1][2]["role_descriptors"]["event_writer"]["indices"][0]["privileges"],["create_doc","read","view_index_metadata"])
 
     def test_rejects_untrusted_index_suffix_and_port_before_requests(self):
         adapter = SimpleNamespace(request=lambda *a,**k:self.fail("unexpected request"), expect_status=lambda *a:None)

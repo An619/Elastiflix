@@ -21,7 +21,7 @@ def prepare(drill, port, suffix, base, context, admin_auth):
     status, _ = drill.request(base + "/" + index, context, "PUT", mapping, admin_auth)
     drill.expect_status(status, 200, "Create synthetic event index")
     role = {"name": "synthetic-event-indexer", "role_descriptors": {"event_writer": {
-        "cluster": [], "indices": [{"names": [index], "privileges": ["create_doc", "read"]}]}}}
+        "cluster": [], "indices": [{"names": [index], "privileges": ["create_doc", "read", "view_index_metadata"]}]}}}
     status, key = drill.request(base + "/_security/api_key", context, "POST", role, admin_auth)
     drill.expect_status(status, 200, "Create synthetic event-index identity")
     encoded = key.get("encoded") if isinstance(key, dict) else None

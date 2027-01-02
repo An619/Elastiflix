@@ -42,7 +42,7 @@ jobs:
             - name: Test EKS state backend isolation
               run: python3 -m unittest data-loader.test_eks_backend_isolation -v
             - name: Test production build context safeguards
-              run: python3 -m unittest data-loader.test_production_build_context -v
+              run: python3 -m unittest data-loader.test_production_build_context data-loader.test_production_images_docker -v
             - name: Test the Elasticsearch snapshot client against a mocked API
               run: bash scripts/test-elasticsearch-snapshot.sh
 

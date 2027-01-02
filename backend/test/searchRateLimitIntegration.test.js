@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import request from "supertest";
 import {createSearchRateLimit,searchRateLimitConfig} from "../src/searchRateLimit.js";
 
+// Never connect test traffic to a user's optional services.
+delete process.env.REDIS_HOST;
+delete process.env.REDIS_URL;
+process.env.SEARCH_EVENT_MODE="disabled";
+process.env.ES_SECURITY_MODE="legacy";
 process.env.SEARCH_RATE_LIMIT_ENABLED="true";
 process.env.SEARCH_RATE_LIMIT_PER_SECOND="1";
 process.env.SEARCH_RATE_LIMIT_BURST="2";

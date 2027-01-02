@@ -104,3 +104,17 @@ The bootstrap root uses **local state of its own**. Before any apply, select and
 **Owner-reported bootstrap plan types and existing budget notifications:** the six speculative creates were one each S3 bucket, ownership controls, bucket policy, public-access block, server-side encryption configuration and versioning. No AWS resource was applied. The existing `$1` budget reported two `ACTUAL` notifications with thresholds `80.0` and `90.0` and one email subscriber each; the query output showed `ThresholdType` as `None`, so do not assume those figures are percentages without further verification. No forecast notification appeared in that output. Email address, delivery, current-month spend and $50 budget remain unverified. Preserve the existing budget and subscribers; alerts are not spending caps.
 
 **Local bootstrap backup unavailable:** the owner reported no encrypted local backup location. Do not apply the local-state bootstrap candidate. An unexecuted, separately managed S3 alternative and its cost/recovery gaps are described in [staging state without local backup](staging-state-no-local-backup-option.md). It does not establish an independent backup or authorize use of existing state or any AWS change.
+
+### Offline monthly envelope worksheet
+
+`scripts/staging-cost-envelope.py` adds operator-supplied monthly USD estimates and a separately entered contingency, compares the upward-rounded sum with the entered target, and makes **no AWS calls**. Copy `docs/examples/staging-cost-envelope.template.json` outside Git, replace every `null` with a non-negative decimal **string**, and retain the supporting calculations, dates, price sources and assumptions separately. The intentionally incomplete template fails until every category and contingency has an explicit estimate. `"0"` means a consciously reviewed zero, not an unknown; the script cannot verify that judgment.
+
+Include existing **account-wide** charges, staging and production session counts, provisioning and teardown time, retained resources, overrun, taxes/support and other costs across regions. Prices, allowances, taxes and eligibility must be current and sourced; do not use the old illustrative numbers as verified Ohio rates. Avoid double-counting forecasts or existing spending. If costs or scope are unknown, leave the item unresolved rather than substituting zero. Example in Git Bash, using the established Windows virtual environment:
+
+```bash
+cp docs/examples/staging-cost-envelope.template.json "$HOME/elastiflix-staging-cost-envelope.json"
+# Edit the copy using a text editor, then:
+"$HOME/elastiflix-readiness-venv/Scripts/python.exe" scripts/staging-cost-envelope.py "$HOME/elastiflix-staging-cost-envelope.json"
+```
+
+This is arithmetic, not billing reconciliation, a verified forecast, a quote, approval, an alarm, or a spend cap. A result at or below $50 does not authorize an apply. Compare with actual billing and a separately reviewed resource-by-resource cost and contingency plan before seeking approval.

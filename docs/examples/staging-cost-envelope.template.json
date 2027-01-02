@@ -1,0 +1,19 @@
+{
+  "currency": "USD",
+  "budget_target": "50",
+  "contingency": null,
+  "categories": {
+    "existing_account_charges": null,
+    "eks": null,
+    "compute": null,
+    "ebs_and_snapshots": null,
+    "nat_and_public_ipv4": null,
+    "load_balancers": null,
+    "transfer_and_requests": null,
+    "s3_and_versions": null,
+    "kms_and_secrets": null,
+    "logging_metrics_and_alerts": null,
+    "cloudfront_and_waf": null,
+    "other_services_taxes_support": null
+  }
+}

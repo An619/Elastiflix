@@ -97,7 +97,8 @@ try {
     EVENT_CONSUMER_ES_INDEX:"elastiflix-search-events-v1-synthetic",EVENT_CONSUMER_RABBITMQ_HOST:`amqps://127.0.0.1:${port}`,
     EVENT_CONSUMER_RABBITMQ_USER:user},readFile:files});
   const documents=new Map();
-  const es={indices:{async get({index}){return {[index]:{}};}},async close(){},
+  const es={indices:{async get({index}){return {[index]:{aliases:{},mappings:{dynamic:"strict",properties:{
+    eventId:{type:"keyword"},schemaVersion:{type:"integer"},count:{type:"long"},timestamp:{type:"date"},sha256:{type:"keyword"}}}}};}},async close(){},
     async create({index,id,document}) {if(documents.has(id))throw {meta:{statusCode:409}};
       documents.set(id,document);return {_index:index,_id:id,result:"created"};},
     async get({index,id}) {return {_index:index,_id:id,found:true,_source:documents.get(id)};}};

@@ -19,7 +19,10 @@ test("explicit opt-in, TLS endpoints and fixed secret mounts only",()=>{
   assert.throws(()=>eventConsumerConfig({env,readFile:()=>{throw Error("sensitive");}}),/unavailable/);
   assert.throws(()=>eventConsumerConfig({env,readFile:p=>p.endsWith("-password")?"pw\nprivate":readFile(p)}));
 });
-function fixture(result={ [index]:{} }) {
+function metadata() {return {[index]:{aliases:{}, mappings:{dynamic:"strict", properties:{
+  eventId:{type:"keyword"},schemaVersion:{type:"integer"},count:{type:"long"},
+  timestamp:{type:"date"},sha256:{type:"keyword"}}}}};}
+function fixture(result=metadata()) {
   let connections=0, closed=0, channelClosed=0;const jobs=new Map();let id=0;
   const channel=Object.assign(new EventEmitter(),{async checkQueue(){},async get(){return false;},ack(){}});
   const connection=Object.assign(new EventEmitter(),{async createChannel(){return channel;},async close(){channelClosed++;}});
@@ -34,16 +37,31 @@ test("preflights exact concrete index before connecting and stops its clients",a
   await assert.rejects(f.app.start());
 });
 test("missing, alias-resolved or failed index preflight prevents broker connection",async()=>{
-  for (const result of [{},{"different-index":{}},{[index]:{},extra:{}}]) {
+  const badType=metadata();badType[index].mappings.properties.count.type="keyword";
+  const extraField=metadata();extraField[index].mappings.properties.term={type:"text"};
+  const fieldOption=metadata();fieldOption[index].mappings.properties.eventId.copy_to="term";
+  const alias=metadata();alias[index].aliases={other:{}};
+  const noStrict=metadata();noStrict[index].mappings.dynamic="true";
+  const extraMapping=metadata();extraMapping[index].mappings.dynamic_templates=[];
+  for (const result of [{},{"different-index":{}},{...metadata(),extra:{}},
+    {[index]:{}},badType,extraField,fieldOption,alias,noStrict,extraMapping]) {
     const f=fixture(result);await f.app.start();await flush();assert.equal(f.app.status().failure,"index_preflight");
     assert.equal(f.counts().connections,0);assert.equal(f.counts().closed,1);
   }
+});
+test("metadata errors fail closed without exposing adapter details",async()=>{
+  let connections=0,closed=0;
+  const client={indices:{async get(){throw Error("sensitive index detail");}},async create(){},async get(){},async close(){closed++;}};
+  const app=createEventConsumerApplication({client,index,connect:async()=>{connections++;}});
+  await app.start();await flush();
+  assert.equal(connections,0);assert.equal(closed,1);assert.equal(app.status().failure,"index_preflight");
+  assert.doesNotMatch(JSON.stringify(app.status()),/sensitive index detail/);
 });
 test("stop while preflight is pending never opens broker",async()=>{
   let release, connections=0,closed=0;
   const client={indices:{get:()=>new Promise(r=>{release=r;})},async create(){},async get(){},async close(){closed++;}};
   const app=createEventConsumerApplication({client,index,connect:async()=>{connections++;}});
-  const starting=app.start();app.stop();release({[index]:{}});await starting;await flush();
+  const starting=app.start();app.stop();release(metadata());await starting;await flush();
   assert.equal(connections,0);assert.equal(closed,1);assert.equal(app.status().stopped,true);
 });
 

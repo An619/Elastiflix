@@ -47,4 +47,6 @@ The generated `event-consumer` and `event-replay` Deployments each have zero rep
 | `secure-staging-event-replay` | `rabbitmq-password` | replay |
 | `secure-staging-rabbitmq-ca` | `ca.crt` | both |
 
+The consumer now fails its preflight if Elasticsearch metadata lacks the expected strict five-field mapping or reports an alias. This is a local point-in-time check, not a guarantee that the index remains unchanged or that all aliases are visible. The consumer identity needs reviewed index-metadata access, and the exact API response and privileges have not been verified in Kubernetes or AWS.
+
 Before considering use, supply separately reviewed immutable images, exact synthetic environment values and scoped identities; design a TLS-enabled broker, pre-created stable ES index and least-privilege role, AWS/KMS/S3/STS networking and replay-generation retention. Verify certificate SANs, projected files, read-only filesystem compatibility, actual pod startup, loss/replay and alert delivery. A Deployment normally restarts a failed container; without a reviewed poison-message quarantine and restart policy it can loop indefinitely, so **do not scale either scaffold up**. No security, 30-day retention, single-writer, AWS readiness or operational claims follow from this YAML. Static tests are not deployment evidence.

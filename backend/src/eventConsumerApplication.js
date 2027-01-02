@@ -1,9 +1,11 @@
 import {createElasticsearchEventIndexStore} from "./elasticsearchEventIndexStore.js";
 import {createEventConsumerService} from "./eventConsumerService.js";
+import {isExpectedEventIndex} from "./eventIndexPreflight.js";
 
 /** Injected clients; does not create resources or start work until start().
- * Verify a single pre-existing concrete index before consuming. A successful
- * read is not proof of privileges, future identity, retention or a race-free
+ * Verify a single pre-existing concrete index, strict expected mapping and no
+ * aliases before consuming. A successful read is not proof of privileges,
+ * future identity, retention or a race-free
  * index lifecycle. The operator must prevent index deletion, auto-creation,
  * aliases and rollover for the entire deduplication window.
  */
@@ -21,8 +23,7 @@ export function createEventConsumerApplication({client,index,connect,workerOptio
     started=true; checking=true;
     try {
       const result=await client.indices.get({index});
-      if (!result || typeof result !== "object" || Array.isArray(result) ||
-          Object.keys(result).length !== 1 || !Object.hasOwn(result,index)) throw new Error("index must be concrete");
+      if (!isExpectedEventIndex(result,index)) throw new Error("event index preflight failed");
       if (!stopped) await service.start();
     } catch {
       failure="index_preflight"; stopped=true; service.stop(); void closeClient();

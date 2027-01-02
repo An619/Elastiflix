@@ -170,7 +170,11 @@ def run(drill, temp, cert, network, suffix, label, base, context, auth):
             status, response = drill.request(base + "/" + index + "/_doc/synthetic-stack-1", context, authorization=auth)
             if status == 200 and response.get("_source", {}).get("title") == movie["title"]:
                 break
-            if status not in (200, 404): raise RuntimeError("Unexpected synthetic stack index status.")
+            if status not in (200, 404):
+                # Only report the numeric status; response details can contain sensitive data.
+                if not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599:
+                    raise RuntimeError("Unexpected invalid synthetic stack index status.")
+                raise RuntimeError(f"Synthetic stack index lookup returned HTTP {status}.")
             if drill.docker(["inspect", "--format", "{{.State.Running}}", logstash], 15) != "true":
                 raise RuntimeError("Disposable stack Logstash exited before indexing.")
             if time.monotonic() >= deadline: raise RuntimeError("Disposable stack Logstash did not index within 360 seconds.")

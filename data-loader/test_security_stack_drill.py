@@ -77,6 +77,36 @@ class StackDrillTests(unittest.TestCase):
                                          ["docker", "image", "rm", "elastiflix-security-stack-backend:" + suffix]])
         self.assertFalse(any(x[:2] == ["rm", "-f"] for x in commands), "no client removed before final checks")
 
+    def test_unexpected_index_status_is_sanitized(self):
+        # Exercise the real stack path up to the lookup, without a Docker daemon.
+        suffix = "2" * 32
+        ids = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
+        def docker(args, timeout=60):
+            if args[:2] == ["image", "inspect"]: return suffix
+            if args[0] == "create": return next(ids)
+            if args[0] == "inspect": return '[{"NetworkSettings":{"Ports":{"5601/tcp":[],"8080/tcp":[]}}}]'
+            return ""
+        def request(url, context, method="GET", payload=None, authorization=None):
+            if url.endswith("/_security/api_key"): return 200, {"id": "id", "api_key": "secret", "encoded": "encoded"}
+            if "/credential/token/" in url: return 200, {"token": {"value": "token"}}
+            if url.endswith("/_security/user") or url.endswith("/_doc/forbidden"): return 403, None
+            if url.endswith("/_doc/synthetic-stack-1"): return 503, {"secret": "never print this"}
+            raise AssertionError("unexpected endpoint")
+        def process(args, **kwargs):
+            if args[0] == "git": return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout=suffix)
+        adapter = SimpleNamespace(docker=docker, identifier=lambda v: v, request=request,
+                                  expect_status=lambda actual, expected, message: self.assertEqual(actual, expected),
+                                  local=SimpleNamespace(loopback_port=lambda _: 12345))
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, patch.object(stack.subprocess, "run", side_effect=process), \
+             patch.object(stack, "prepare_context"), patch.object(stack, "prepare_frontend"), \
+             patch.object(stack, "wait_backend", return_value=12345), contextlib.redirect_stdout(output):
+            with self.assertRaisesRegex(RuntimeError, "Synthetic stack index lookup returned HTTP 503") as failure:
+                stack.run(adapter, Path(folder), b"ca", "network", suffix, stack.LABEL_KEY + "=" + suffix,
+                          "https://synthetic", None, "auth")
+        self.assertNotIn("never print this", str(failure.exception) + output.getvalue())
+
     def test_frontend_requires_static_page_proxy_result_and_no_store(self):
         root = (200, {"x-content-type-options": "nosniff"}, b'<div id="root"></div>')
         good = (200, {"x-content-type-options": "nosniff", "cache-control": "no-store"},

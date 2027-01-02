@@ -1,7 +1,7 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --legacy-peer-deps
+RUN npm ci --legacy-peer-deps --ignore-scripts
 COPY . .
 # Explicit prod API path (relative, proxied by nginx to backend:17700).
 # Without this the build bakes `undefined` and relies on runtime fallback.

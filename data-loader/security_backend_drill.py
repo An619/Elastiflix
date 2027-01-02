@@ -23,21 +23,23 @@ SEARCH_BODY = {"state": {"searchTerm": "Synthetic", "current": 1, "resultsPerPag
 
 def prepare_context(work):
     """Copy tracked backend sources only; reject local tracked modifications."""
-    paths = ["backend/Dockerfile.prod", "backend/package.json", "backend/package-lock.json", "backend/src"]
+    fixed = ["backend/Dockerfile.prod", "backend/Dockerfile.prod.dockerignore", "backend/package.json", "backend/package-lock.json"]
+    paths = [*fixed, "backend/src"]
     try:
         diff = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *paths], cwd=ROOT, capture_output=True, timeout=30)
-        files = subprocess.run(["git", "ls-files", "-z", "--", "backend/src"], cwd=ROOT,
+        files = subprocess.run(["git", "ls-files", "-z", "--", *paths], cwd=ROOT,
                                capture_output=True, timeout=30, check=True).stdout.decode("utf-8").split("\0")
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         raise RuntimeError("Unable to inspect tracked backend build inputs.") from None
     if diff.returncode != 0:
         raise RuntimeError("Tracked backend build inputs differ from HEAD; review them before this drill.")
-    source_files = [name for name in files if name]
-    if "backend/src/Backend.js" not in source_files:
-        raise RuntimeError("Tracked backend entry point is missing.")
+    tracked = {name for name in files if name}
+    source_files = sorted(name for name in tracked if name.startswith("backend/src/"))
+    if not set(fixed).issubset(tracked) or "backend/src/Backend.js" not in source_files:
+        raise RuntimeError("Tracked backend build input is missing.")
     root = Path(work)
     src_root = (ROOT / "backend/src").resolve()
-    for name in paths[:3] + source_files:
+    for name in fixed + source_files:
         source = ROOT / name
         if source.is_symlink() or not source.is_file():
             raise RuntimeError("Backend build input is missing or is a symbolic link.")

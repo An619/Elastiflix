@@ -1,0 +1,29 @@
+# Production build context allowlist. Dockerfile-specific rules override .dockerignore.
+*
+!package.json
+!package-lock.json
+!src
+!src/**
+# Source trees must not carry local secrets or private keys into the build.
+**/.env*
+**/.secrets
+**/.secrets/**
+**/.aws
+**/.aws/**
+**/.git
+**/.git/**
+**/.npmrc
+**/node_modules
+**/node_modules/**
+**/credentials
+**/credentials.*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars
+**/*.tfvars.json
+**/*.jks
+**/*.keystore

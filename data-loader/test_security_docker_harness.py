@@ -406,6 +406,7 @@ class SecurityDrillTests(unittest.TestCase):
             backend.prepare_context(folder)
             work = Path(folder)
             self.assertTrue((work / "Dockerfile.prod").is_file())
+            self.assertEqual((work / "Dockerfile.prod.dockerignore").read_bytes(), (ROOT / "backend/Dockerfile.prod.dockerignore").read_bytes())
             self.assertEqual((work / "src/Backend.js").read_bytes(), (ROOT / "backend/src/Backend.js").read_bytes())
             self.assertFalse((work / ".env").exists())
             self.assertFalse((work / "node_modules").exists())

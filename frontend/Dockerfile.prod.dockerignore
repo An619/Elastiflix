@@ -1,0 +1,34 @@
+# Production build context allowlist. Dockerfile-specific rules override .dockerignore.
+*
+!package.json
+!package-lock.json
+!index.html
+!nginx.conf
+!vite.config.mjs
+!src
+!src/**
+!public
+!public/**
+# Never automatically inject local Vite environment files or key material.
+**/.env*
+**/.secrets
+**/.secrets/**
+**/.aws
+**/.aws/**
+**/.git
+**/.git/**
+**/.npmrc
+**/node_modules
+**/node_modules/**
+**/credentials
+**/credentials.*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars
+**/*.tfvars.json
+**/*.jks
+**/*.keystore
